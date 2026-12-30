@@ -45,13 +45,15 @@ To revise a model in Blender, export it again. Select a copy in Studio, choose *
 
 Mesh collision follows imports by default. Choose the skating surface in Inspector. For dense scenery, switch off collision and build a simpler **Collision only** proxy with a second mesh or primitive. These proxies appear translucent blue in the editor. On kit pieces, **Use visible mesh for collision** replaces the authored contact faces. Select an imported GLB mesh to see its detected grind lines in mint. Automatic detection fits straight narrow rails and finds ledges where top and side faces meet. In **Inspector → Skating**, choose a rail, ledge or coping explicitly if needed. Check the preview before skating. For curves, joined structures or a missed edge, set **Grind lines → Off** to avoid duplicate lines. Press **G**, then click two points on the contact line. Adjust rail, ledge or coping, radius, direction and surface in Inspector. Grind lines are separate objects, so Shift-select them when moving their model.
 
-Studio supports two million render vertices, two million render triangles, two million contact triangles, 25,000 grind segments and 1,024 lamps, including any base map. There is no fixed texture-pair limit. The number and resolution of unique images affect GPU memory use. Reusing the same image across materials saves memory and reduces the size of map exports. Hover the status bar counts for usage. Leave some approach and landing room. Check your start is above a rideable surface.
+Large models can go straight into Studio. Version 0.5.2 removes the 256 MB import and 512 MB Explorer cutoffs, scene and mesh counts, geometry budgets and the 2 km boundary. Studio reads GLB data as needed, processes OBJ text in chunks and transfers desktop projects in chunks. The status bar shows actual face counts. Hover for vertex and grind counts.
+
+Available memory, GPU buffers, storage and the sizes supported by the file formats and WebAssembly still matter. Reuse textures and disable collision on decoration to improve performance. Keep a skater start above a rideable surface.
 
 ## Save and share
 
 Studio autosaves on this device. Press **Ctrl S** to save a separate .hesh project including imported models. Double-click it in Explorer, drop it into Studio, or use the project menu to open a new local copy. Share a .hesh with another mapper on the same release. For older browser projects, use Ctrl S in that browser and open the file in the desktop app. Always keep separate backups.
 
-**Export → Game map data** packages geometry, collision, environment, imported textures, radar and menu art. Use a matching runtime to play the compiled ZIP. The legacy 0.2 browser kit is limited to 150,000 collision faces and lacks GLB transparency support. To share a playable map with another desktop user, send the **.hesh** file and open it in Studio 0.5.1 or newer. Earlier versions support up to 64 texture pairs.
+**Export → Game map data** packages geometry, collision, environment, imported textures, radar and menu art. Use a matching runtime to play the compiled ZIP. The legacy browser kit cannot play all Studio maps. For large maps, send the **.hesh** file and open it in Studio 0.5.2 or newer.
 
 ## Rendering
 

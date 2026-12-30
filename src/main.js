@@ -7,7 +7,7 @@ import { read } from './levels.js';
 import { importModel } from './import.js';
 import { project, assemble, prepare, validate, loadSource } from './project.js';
 import { sceneObjects, ownerOf, lockedObject, setChildren } from './groups.js';
-import { budget, compile, collisionLimit } from './compiler.js';
+import { budget, compile } from './compiler.js';
 import { exportProject, exportMap, openProject, saveProject, restore, listProjects } from './files.js';
 import { Viewport } from './viewport.js';
 import { Browser, worldPanel, inspector, transformFields } from './panels.js';
@@ -184,19 +184,10 @@ class Studio {
             ' objects　' +
             Math.round(faces).toLocaleString('en-GB') +
             ' tris　' +
-            Math.round((contacts * 100) / collisionLimit) +
-            '% collision';
+            contacts.toLocaleString('en-GB') +
+            ' collision faces';
         $('stats').title =
-            vertices.toLocaleString() +
-            ' / 2 M vertices · ' +
-            contacts.toLocaleString() +
-            ' / 2,000,000 collision faces · ' +
-            edges.toLocaleString() +
-            ' / 25,000 grind segments';
-        $('stats').classList.toggle(
-            'warning',
-            contacts > collisionLimit || vertices > 2e6 || faces > 2e6 || edges > 25000
-        );
+            vertices.toLocaleString() + ' vertices · ' + edges.toLocaleString() + ' grind segments';
         this.select(
             this.selection().map((o) => o.key),
             this.world
@@ -239,7 +230,7 @@ class Studio {
             } else {
                 const delta = p.clone().sub(this.first),
                     length = delta.length();
-                if (length < 0.05 || length > 500) return toast('Choose a line between 5 cm and 500 m.');
+                if (length < 0.05) return toast('Choose a grind line at least 5 cm long.');
                 const center = p.clone().lerp(this.first, 0.5);
                 const yaw = Math.atan2(delta.y, delta.x) / rad,
                     pitch = -Math.asin(delta.z / length) / rad;
@@ -472,8 +463,7 @@ class Studio {
                     throw Error('Export your Blender scene as a GLB or OBJ, or open a .hesh project.');
                 const id = 'import_' + identity();
                 const model = await importModel(file);
-                const name =
-                    file.name.length > 150 ? file.name.slice(0, 146) + file.name.slice(-4) : file.name;
+                const name = file.name;
                 const o = defaults({ id, name: name.replace(/\.(glb|obj)$/i, '') });
                 o.p = (at || this.view.camera.target).toArray();
                 if (!at && !this.doc.base) o.p[2] = 0;
@@ -633,7 +623,7 @@ class Studio {
                     'Hesh level data, radar, cover image and imported textures.'
                 ) +
                 (desktop
-                    ? '<p>Send a <b>.hesh</b> file to another mapper. They can open it and press <b>P</b> to skate. The ZIP holds map data. The old 0.2 browser kit is limited to 64 texture pairs and 150,000 collision faces and lacks GLB transparency.</p>'
+                    ? '<p>Send a <b>.hesh</b> file to another mapper. They can open it and press <b>P</b> to skate. Use the same Studio version for large maps. The ZIP holds compiled map data for a compatible runtime.</p>'
                     : '<p>For a playable build, extract the map ZIP into <b>site/game</b> in the browser release. Start its launcher, then open <b>/game/studio.html</b> on that server.</p>')
         );
         $('download').onclick = () => this.backup();

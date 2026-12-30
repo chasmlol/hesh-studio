@@ -83,7 +83,7 @@ export class Camera {
         this.update();
     }
     zoom(delta, anchor) {
-        const distance = clamp(this.distance * Math.exp(delta * 0.0012), 0.25, 1500);
+        const distance = Math.max(0.25, this.distance * Math.exp(delta * 0.0012));
         if (anchor && distance < this.distance) this.target.lerp(anchor, 1 - distance / this.distance);
         this.eye = this.target.clone().addScaledVector(this.forward, -distance);
         this.update();

@@ -6,23 +6,26 @@ use updates::{check_update, install_update, PendingUpdate};
 use std::{
     collections::VecDeque,
     fs::File,
-    io::{Read, Write},
+    io::{Read, Seek, Take, Write},
     path::{Path, PathBuf},
     sync::Mutex,
 };
 use tauri::{ipc, Manager, State, WebviewWindow};
 
-const MAX_PROJECT: u64 = 512 * 1024 * 1024;
+const CHUNK_BYTES: usize = 4 * 1024 * 1024;
 
 // Only the OS launch arguments can supply a path. The webview can drain this
 // queue, but it cannot ask the host to read an arbitrary file on the machine.
 #[derive(Default)]
-struct Projects(Mutex<VecDeque<PathBuf>>);
+struct Projects {
+    queue: Mutex<VecDeque<PathBuf>>,
+    current: Mutex<Option<Take<File>>>,
+}
 
 impl Projects {
     fn enqueue(&self, path: PathBuf) {
         if has_extension(&path, "hesh") && path.is_absolute() {
-            self.0.lock().unwrap().push_back(path);
+            self.queue.lock().unwrap().push_back(path);
         }
     }
 }
@@ -32,37 +35,102 @@ fn has_extension(path: &Path, ext: &str) -> bool {
         .is_some_and(|v| v.eq_ignore_ascii_case(ext))
 }
 
-fn read_project(path: PathBuf) -> Result<Vec<u8>, String> {
-    let file = File::open(path).map_err(|e| e.to_string())?;
-    let info = file.metadata().map_err(|e| e.to_string())?;
-    if !info.is_file() || info.len() > MAX_PROJECT {
-        return Err("Choose a .hesh project up to 512 MB to open from Explorer.".into());
+fn open_project(path: PathBuf) -> std::io::Result<Take<File>> {
+    let mut file = File::open(path)?;
+    let info = file.metadata()?;
+    let mut magic = [0; 8];
+    if !info.is_file()
+        || info.len() < 12
+        || file.read_exact(&mut magic).is_err()
+        || &magic != b"HESHST01"
+    {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "This file is not a Hesh Studio project.",
+        ));
     }
-    let mut data = Vec::new();
-    file.take(MAX_PROJECT + 1)
-        .read_to_end(&mut data)
+    file.rewind()?;
+    Ok(file.take(info.len()))
+}
+
+#[tauri::command]
+async fn take_project(projects: State<'_, Projects>) -> Result<Option<u64>, String> {
+    let path = projects.queue.lock().unwrap().pop_front();
+    let Some(path) = path else { return Ok(None) };
+    let file = tauri::async_runtime::spawn_blocking(move || open_project(path))
+        .await
+        .map_err(|e| e.to_string())?
         .map_err(|e| e.to_string())?;
-    if !data.starts_with(b"HESHST01") || data.len() as u64 > MAX_PROJECT {
-        return Err("This file is not a Hesh Studio project.".into());
+    let size = file.limit();
+    *projects.current.lock().unwrap() = Some(file);
+    Ok(Some(size))
+}
+
+#[tauri::command]
+async fn project_chunk(projects: State<'_, Projects>) -> Result<ipc::Response, String> {
+    let mut current = projects.current.lock().unwrap();
+    let mut file = current.take().ok_or("No project open.")?;
+    let mut bytes = vec![0; file.limit().min(CHUNK_BYTES as u64) as usize];
+    file.read_exact(&mut bytes).map_err(|e| e.to_string())?;
+    if file.limit() != 0 {
+        *current = Some(file);
     }
-    Ok(data)
+    Ok(ipc::Response::new(bytes))
 }
 
-#[tauri::command]
-async fn take_project(queue: State<'_, Projects>) -> Result<ipc::Response, String> {
-    let path = queue.0.lock().unwrap().pop_front();
-    let data = if let Some(path) = path {
-        tauri::async_runtime::spawn_blocking(move || read_project(path))
-            .await
-            .map_err(|e| e.to_string())??
-    } else {
-        Vec::new()
-    };
-    Ok(ipc::Response::new(data))
+// Write alongside the destination. If reading a source Blob, writing or
+// syncing fails, dropping the temporary file leaves the user's copy intact.
+struct Export {
+    temp: tempfile::NamedTempFile,
+    path: PathBuf,
+    remaining: u64,
 }
 
+impl Export {
+    fn new(path: &Path, remaining: u64) -> Result<Self, String> {
+        let temp =
+            tempfile::NamedTempFile::new_in(path.parent().ok_or("Missing destination folder.")?)
+                .map_err(|e| e.to_string())?;
+        Ok(Self {
+            temp,
+            path: path.to_owned(),
+            remaining,
+        })
+    }
+
+    fn append(&mut self, bytes: &[u8]) -> Result<(), String> {
+        if bytes.is_empty() || bytes.len() as u64 > self.remaining {
+            return Err("Unexpected export data.".into());
+        }
+        self.temp.write_all(bytes).map_err(|e| e.to_string())?;
+        self.remaining -= bytes.len() as u64;
+        Ok(())
+    }
+
+    fn finish(self) -> Result<(), String> {
+        if self.remaining != 0 {
+            return Err("Incomplete export.".into());
+        }
+        self.temp.as_file().sync_all().map_err(|e| e.to_string())?;
+        self.temp.persist(self.path).map_err(|e| e.to_string())?;
+        Ok(())
+    }
+}
+
+#[derive(Default)]
+struct Saving(Mutex<Option<Export>>);
+
 #[tauri::command]
-async fn save_export(window: WebviewWindow, request: ipc::Request<'_>) -> Result<bool, String> {
+async fn save_export(
+    window: WebviewWindow,
+    saving: State<'_, Saving>,
+    request: ipc::Request<'_>,
+) -> Result<bool, String> {
+    let size = request
+        .headers()
+        .get("x-studio-size")
+        .and_then(|h| h.to_str().ok()?.parse::<u64>().ok())
+        .ok_or("Missing export length.")?;
     let ipc::InvokeBody::Raw(bytes) = request.body() else {
         return Err("Missing file data.".into());
     };
@@ -96,11 +164,35 @@ async fn save_export(window: WebviewWindow, request: ipc::Request<'_>) -> Result
     if !has_extension(path, ext) {
         return Err(format!("Choose a file ending in .{ext}."));
     }
-    let mut out = File::create(path).map_err(|e| e.to_string())?;
-    out.write_all(bytes)
-        .and_then(|_| out.sync_all())
-        .map_err(|e| e.to_string())?;
+    let mut export = Export::new(path, size)?;
+    export.append(bytes)?;
+    let mut current = saving.0.lock().unwrap();
+    if current.is_some() {
+        return Err("Another save is in progress.".into());
+    }
+    *current = Some(export);
     Ok(true)
+}
+
+#[tauri::command]
+async fn export_chunk(saving: State<'_, Saving>, request: ipc::Request<'_>) -> Result<(), String> {
+    let ipc::InvokeBody::Raw(bytes) = request.body() else {
+        return Err("Missing export data.".into());
+    };
+    let mut current = saving.0.lock().unwrap();
+    current
+        .as_mut()
+        .ok_or("No save in progress.")?
+        .append(bytes)
+}
+
+#[tauri::command]
+async fn end_export(saving: State<'_, Saving>, complete: bool) -> Result<(), String> {
+    let export = saving.0.lock().unwrap().take();
+    if complete {
+        export.ok_or("No save in progress.")?.finish()?;
+    }
+    Ok(())
 }
 
 fn main() {
@@ -122,12 +214,40 @@ fn main() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(PendingUpdate::default())
         .manage(projects)
+        .manage(Saving::default())
         .invoke_handler(tauri::generate_handler![
             take_project,
+            project_chunk,
             save_export,
+            export_chunk,
+            end_export,
             check_update,
             install_update
         ])
         .run(tauri::generate_context!())
         .expect("could not start Hesh Studio");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_complete_exports_replace_an_existing_project() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("test.hesh");
+        std::fs::write(&path, b"original").unwrap();
+        let mut save = Export::new(&path, 12).unwrap();
+        save.append(b"HESHST01").unwrap();
+        assert!(save.append(&[0; 5]).is_err());
+        assert!(save.finish().is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), b"original");
+        assert!(open_project(path.clone()).is_err());
+
+        let mut save = Export::new(&path, 12).unwrap();
+        save.append(b"HESHST01").unwrap();
+        save.append(&[0; 4]).unwrap();
+        save.finish().unwrap();
+        assert_eq!(open_project(path).unwrap().limit(), 12);
+    }
 }

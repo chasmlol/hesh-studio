@@ -201,7 +201,7 @@ export class Viewport {
         const floor = -cam.eye.z / d.z;
         const point = picked
             ? cam.eye.clone().addScaledVector(d, nearest)
-            : floor > 0 && floor < 2500
+            : floor > 0 && Number.isFinite(floor)
               ? cam.eye.clone().addScaledVector(d, floor)
               : cam.target.clone();
         return { o: picked, point };
@@ -245,7 +245,7 @@ export class Viewport {
                 const ray = cam.ray(x, y),
                     dot = ray.dot(h.direction);
                 const t = relative.dot(h.direction) / dot;
-                return Number.isFinite(t) && t > 0 && t < 5000 ? ray.scale(t) : null;
+                return Number.isFinite(t) && t > 0 ? ray.scale(t) : null;
             };
             const start = intersect(startX, startY),
                 end = intersect(x, y);
@@ -292,7 +292,7 @@ export class Viewport {
                 const localRotation = parent ? product(inverse(basis), product(rot, basis)) : rot;
                 o.r = angles(product(localRotation, transform({ r: initial.r })));
             } else if (mode === 'scale') {
-                o.s = initial.s.map((z, k) => clamp(z * (i === 3 || k === i ? factor : 1), 0.01, 500));
+                o.s = initial.s.map((z, k) => z * (i === 3 || k === i ? factor : 1));
                 if (originals.length > 1) {
                     pos.sub(pivot);
                     if (i === 3) pos.scale(factor);
@@ -301,7 +301,7 @@ export class Viewport {
                 }
             }
             if (parent) pos.apply(inverse(transform(parent)));
-            o.p = pos.toArray().map((z) => clamp(z, -1999, 1999));
+            o.p = pos.toArray();
         });
         this.patch = true;
         this.events.moving();

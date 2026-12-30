@@ -18,7 +18,10 @@ export function validateClip(d) {
             !Array.isArray(v) ||
             v.length !== 3 ||
             v.some(
-                (x) => !Number.isFinite(x) || Math.abs(x) > 36000 || (key === 's' && (x < 0.01 || x > 500))
+                (x) =>
+                    !Number.isFinite(x) ||
+                    !Number.isFinite(Math.fround(x)) ||
+                    (key === 's' && Math.fround(x) <= 0)
             )
         )
             throw Error('Invalid capture dimensions.');

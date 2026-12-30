@@ -90,8 +90,7 @@ function ledges(model, automatic = false) {
                 }
         }
     }
-    // Short isolated rims on props should not attract the board or consume
-    // the map's grind budget. A hand-picked Ledge can still opt in.
+    // Short isolated rims on props should not attract the board. A hand-picked Ledge can still opt in.
     return found
         .filter((line) => !automatic || lengths[line.chain] >= 0.4)
         .map(({ a, b, n, out, chain }) => [

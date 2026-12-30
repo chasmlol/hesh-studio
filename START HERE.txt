@@ -33,10 +33,10 @@ Your preferences stay on this PC and are never baked into a map.
    browser saves. Use Ctrl S in the earlier editor to transfer those.
 
 The Blender conversion helper is under Help in the installation folder.
-ZIP exports are compiled map data. The old browser kit lacks the new collision
-limit and transparency support. Maps with more than 64 texture pairs need
-Studio 0.5.1 or newer. To skate a map, open its .hesh in the current app
-and press P.
+Use Studio 0.5.2 or newer for large maps. You can import files over
+256 MB and double-click projects over 512 MB. Available memory, graphics
+hardware and disk space affect how much your PC can handle.
+ZIP exports are compiled map data. To skate a map, open the .hesh and press P.
 
 Viewport controls
 Hold the right mouse button to look around and fly with WASD. Q goes down,

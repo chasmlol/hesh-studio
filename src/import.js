@@ -13,9 +13,9 @@ const ensureFinite = (data) => {
 
 function makePart(matrix, positions, normals, uv, colors, indices, mat) {
     const normal = normalMatrix(matrix),
-        xyz = Float32Array.from(positions);
-    const n = new Float32Array(xyz.length),
-        tri = Uint32Array.from(indices);
+        xyz = positions instanceof Float32Array ? positions : Float32Array.from(positions);
+    const n = normals instanceof Float32Array ? normals : new Float32Array(xyz.length),
+        tri = indices instanceof Uint32Array ? indices : Uint32Array.from(indices);
     const p = new V();
     for (let i = 0; i < xyz.length; i += 3) {
         xyz.set(p.fromArray(xyz, i).apply(matrix).toArray(), i);
@@ -42,7 +42,29 @@ function makePart(matrix, positions, normals, uv, colors, indices, mat) {
     return { g: geometry(xyz, n, uv, colors, tri), mat };
 }
 
-function obj(text) {
+// Decode progressively so a large OBJ never has to fit in one JS string.
+async function* lines(file) {
+    const decoder = new TextDecoder();
+    let pending = '';
+    const chunk = 1024 * 1024;
+    for (let start = 0; start < file.size; start += chunk) {
+        const bytes = await file.slice(start, start + chunk).arrayBuffer();
+        const text = pending + decoder.decode(bytes, { stream: true });
+        const end = text.lastIndexOf('\n');
+        if (end < 0) {
+            pending = text;
+            continue;
+        }
+        const rows = text
+            .slice(0, end + 1)
+            .replace(/\\\r?\n/g, ' ')
+            .split('\n');
+        pending = rows.pop() + text.slice(end + 1);
+        yield rows;
+    }
+    yield [pending + decoder.decode()];
+}
+async function obj(file) {
     const points = [],
         normals = [],
         tex = [],
@@ -68,43 +90,42 @@ function obj(text) {
         n.push(...(d ? read(d, normals) : [0, 0, 0]));
         c.push(...read(a, colors));
         remap.set(ref, id);
-        if (id >= 2e6) bad('Use up to two million vertices.');
         return id;
     }
-    for (const line of text.replace(/\\\r?\n/g, ' ').split('\n')) {
-        const [op, ...args] = line.split('#', 1)[0].trim().split(/\s+/);
-        if (op === 'v' || op === 'vn' || op === 'vt') {
-            const values = args.map(Number);
-            ensureFinite(values);
-            if (values.length < (op === 'vt' ? 2 : 3)) bad('Incomplete OBJ vertex.');
-            if (op === 'vn') normals.push(values.slice(0, 3));
-            if (op === 'vt') tex.push(values.slice(0, 2));
-            if (op === 'v') {
-                points.push(values.slice(0, 3));
-                colors.push(values.length >= 6 ? Color.srgb(values.slice(3, 6)).toArray() : [1, 1, 1]);
+    for await (const rows of lines(file))
+        for (const line of rows) {
+            const [op, ...args] = line.split('#', 1)[0].trim().split(/\s+/);
+            if (op === 'v' || op === 'vn' || op === 'vt') {
+                const values = args.map(Number);
+                ensureFinite(values);
+                if (values.length < (op === 'vt' ? 2 : 3)) bad('Incomplete OBJ vertex.');
+                if (op === 'vn') normals.push(values.slice(0, 3));
+                if (op === 'vt') tex.push(values.slice(0, 2));
+                if (op === 'v') {
+                    points.push(values.slice(0, 3));
+                    colors.push(values.length >= 6 ? Color.srgb(values.slice(3, 6)).toArray() : [1, 1, 1]);
+                }
+            }
+            if (op !== 'f' || args.length < 3) continue;
+            const face = args.map(vertex);
+            if (face.length === 3) indices.push(...face);
+            else {
+                // Triangulate a concave n-gon on its dominant plane. Keep its winding.
+                const normal = new V();
+                for (let j = 0; j < face.length; j++) {
+                    const a = new V().fromArray(p, face[j] * 3),
+                        b = new V().fromArray(p, face[(j + 1) % face.length] * 3);
+                    normal.add(a.cross(b));
+                }
+                const xyz = normal.toArray(),
+                    mag = xyz.map(Math.abs),
+                    axis = mag.indexOf(Math.max(...mag));
+                const flat = face.flatMap((i) => [p[3 * i + ((axis + 1) % 3)], p[3 * i + ((axis + 2) % 3)]]);
+                const tris = earcut(flat);
+                if (xyz[axis] < 0) tris.reverse();
+                for (const i of tris) indices.push(face[i]);
             }
         }
-        if (op !== 'f' || args.length < 3) continue;
-        const face = args.map(vertex);
-        if (face.length === 3) indices.push(...face);
-        else {
-            // Triangulate a concave n-gon on its dominant plane. Keep its winding.
-            const normal = new V();
-            for (let j = 0; j < face.length; j++) {
-                const a = new V().fromArray(p, face[j] * 3),
-                    b = new V().fromArray(p, face[(j + 1) % face.length] * 3);
-                normal.add(a.cross(b));
-            }
-            const xyz = normal.toArray(),
-                mag = xyz.map(Math.abs),
-                axis = mag.indexOf(Math.max(...mag));
-            const flat = face.flatMap((i) => [p[3 * i + ((axis + 1) % 3)], p[3 * i + ((axis + 2) % 3)]]);
-            const tris = earcut(flat);
-            if (xyz[axis] < 0) tris.reverse();
-            for (const i of tris) indices.push(face[i]);
-        }
-        if (indices.length > 6e6) bad('Use up to two million triangles.');
-    }
     return indices.length
         ? [makePart(up, p, hasNormals ? n : null, u, c, indices, { kind: 48, tint: new Color(0xffffff) })]
         : [];
@@ -116,21 +137,23 @@ function embedded(uri) {
     const raw = atob(uri.slice(uri.indexOf(',') + 1));
     return Uint8Array.from(raw, (ch) => ch.charCodeAt(0));
 }
-function glbData(bytes) {
-    const v = new DataView(bytes),
+// Leave images and unused data in the original Blob. Only the JSON and the
+// individual attribute ranges being decoded need to be in the JS heap.
+async function glbData(file) {
+    const v = new DataView(await file.slice(0, 20).arrayBuffer()),
         word = (i) => v.getUint32(i, true);
     if (
-        v.byteLength < 24 ||
+        v.byteLength !== 20 ||
         word(0) !== 0x46546c67 ||
         word(4) !== 2 ||
-        word(8) !== v.byteLength ||
+        word(8) !== file.size ||
+        20 + word(12) > file.size ||
         word(16) !== 0x4e4f534a
     )
         bad('Use a binary glTF 2.0 (.glb) export.');
-    const doc = JSON.parse(new TextDecoder().decode(new Uint8Array(bytes, 20, word(12))));
+    const doc = JSON.parse(await file.slice(20, 20 + word(12)).text());
     if (doc.skins?.length || doc.animations?.length)
         bad('Export a static scene without skinning or animation.');
-    if (doc.nodes?.length > 20000) bad('Split the scene into smaller GLBs.');
     for (const key of doc.extensionsRequired || []) {
         if (
             ![
@@ -144,25 +167,34 @@ function glbData(bytes) {
             bad('Disable ' + key + ' when exporting the GLB.');
     }
     const offset = 20 + word(12);
-    const buffers = (doc.buffers || []).map((b, i) => {
-        if (b.uri !== undefined) return embedded(b.uri);
-        if (i || offset + 8 > bytes.byteLength || word(offset + 4) !== 0x004e4942)
-            bad('Missing GLB binary data.');
-        return new Uint8Array(bytes, offset + 8, word(offset));
-    });
+    const buffers = [];
+    for (const b of doc.buffers || []) {
+        let data;
+        if (b.uri !== undefined) data = new Blob([embedded(b.uri)]);
+        else {
+            const header = new DataView(await file.slice(offset, offset + 8).arrayBuffer());
+            if (buffers.length || header.byteLength !== 8 || header.getUint32(4, true) !== 0x004e4942)
+                bad('Missing GLB binary data.');
+            const end = offset + 8 + header.getUint32(0, true);
+            if (end > file.size) bad('Incomplete GLB binary data.');
+            data = file.slice(offset + 8, end);
+        }
+        if (!Number.isSafeInteger(b.byteLength) || b.byteLength < 1 || b.byteLength > data.size) bad();
+        buffers.push(data.slice(0, b.byteLength));
+    }
     function view(index) {
-        const spec = doc.bufferViews[index],
-            buf = buffers[spec.buffer],
+        const spec = doc.bufferViews[index] ?? bad(),
+            buf = buffers[spec.buffer] ?? bad(),
             first = spec.byteOffset ?? 0;
         if (
-            !Number.isInteger(first) ||
+            !Number.isSafeInteger(first) ||
             first < 0 ||
-            !Number.isInteger(spec.byteLength) ||
+            !Number.isSafeInteger(spec.byteLength) ||
             spec.byteLength <= 0 ||
-            first + spec.byteLength > buf.length
+            spec.byteLength > buf.size - first
         )
             bad();
-        return new Uint8Array(buf.buffer, buf.byteOffset + first, spec.byteLength);
+        return buf.slice(first, first + spec.byteLength);
     }
     const types = {
         5120: ['getInt8', 1, 127],
@@ -172,39 +204,77 @@ function glbData(bytes) {
         5125: ['getUint32', 4, 4294967295],
         5126: ['getFloat32', 4, 1],
     };
-    function values(index, offset, type, size, normalized = false) {
+    // A Blender export often lays out thousands of small mesh streams
+    // back to back. Reuse a single read window for adjacent accesses.
+    let cache;
+    async function range(index, offset, end) {
+        const spec = doc.bufferViews[index];
+        const buffer = buffers[spec.buffer];
+        const start = (spec.byteOffset ?? 0) + offset;
+        const length = end - offset;
+        if (cache?.buffer !== buffer || start < cache.start || start + length > cache.end) {
+            const limit = Math.min(buffer.size, start + Math.max(length, 1024 ** 2));
+            const data = await buffer.slice(start, limit).arrayBuffer();
+            cache = { buffer, start, end: limit, data };
+        }
+        return new DataView(cache.data, start - cache.start, length);
+    }
+    async function values(index, offset, type, size, count, normalized = false) {
         const [get, width, max] = types[type] || bad();
-        const bytes = view(index),
-            d = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-        const step = doc.bufferViews[index].byteStride || width * size;
-        if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(step) || step < width * size)
-            bad();
+        const bytes = view(index);
+        const step = doc.bufferViews[index].byteStride ?? width * size;
+        const end = offset + (count - 1) * step + width * size;
+        if (
+            !Number.isSafeInteger(offset) ||
+            offset < 0 ||
+            !Number.isSafeInteger(step) ||
+            step < width * size ||
+            !Number.isSafeInteger(end) ||
+            end > bytes.size
+        )
+            bad('Invalid glTF accessor range.');
+        const d = await range(index, offset, end);
         return (i, k) => {
-            const x = d[get](offset + step * i + k * width, true);
+            const x = d[get](step * i + k * width, true);
             return normalized ? Math.max(-1, x / max) : x;
         };
     }
-    function accessor(i, components) {
+    async function accessor(i, components) {
         const a = doc.accessors[i],
             count = a.count,
             size = { SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4 }[a.type];
-        if (!components.includes(size) || !Number.isInteger(count) || count < 1 || count > 6e6)
+        if (
+            !components.includes(size) ||
+            !Number.isSafeInteger(count) ||
+            count < 1 ||
+            count > 0xffffffff ||
+            !types[a.componentType]
+        )
             bad('Invalid glTF accessor.');
         const get =
             a.bufferView === undefined
                 ? () => 0
-                : values(a.bufferView, a.byteOffset ?? 0, a.componentType, size, a.normalized);
+                : await values(a.bufferView, a.byteOffset ?? 0, a.componentType, size, count, a.normalized);
         const patch = new Map();
         if (a.sparse) {
             const { indices: ix, values: val, count: n } = a.sparse;
-            if (!Number.isInteger(n) || n < 0 || n > count) bad();
-            const pos = values(ix.bufferView, ix.byteOffset ?? 0, ix.componentType, 1);
-            const data = values(val.bufferView, val.byteOffset ?? 0, a.componentType, size, a.normalized);
-            for (let j = 0; j < n; j++)
+            if (!Number.isInteger(n) || n < 1 || n > count) bad();
+            const pos = await values(ix.bufferView, ix.byteOffset ?? 0, ix.componentType, 1, n);
+            const data = await values(
+                val.bufferView,
+                val.byteOffset ?? 0,
+                a.componentType,
+                size,
+                n,
+                a.normalized
+            );
+            for (let j = 0; j < n; j++) {
+                if (!Number.isInteger(pos(j, 0)) || pos(j, 0) < 0 || pos(j, 0) >= count) bad();
                 patch.set(
                     pos(j, 0),
                     Array.from({ length: size }, (_, k) => data(j, k))
                 );
+            }
         }
         return {
             count,
@@ -218,7 +288,7 @@ function glbData(bytes) {
     return { doc, view, accessor };
 }
 async function packImage(data) {
-    const image = await createImageBitmap(new Blob([data]), {
+    const image = await createImageBitmap(data instanceof Blob ? data : new Blob([data]), {
         colorSpaceConversion: 'none',
         premultiplyAlpha: 'none',
     });
@@ -254,15 +324,13 @@ function localMatrix(node) {
         ...(node.translation || [0, 0, 0]),
     ];
 }
-async function glb(bytes) {
-    const { doc, view, accessor } = glbData(bytes);
+async function glb(file) {
+    const { doc, view, accessor } = await glbData(file);
     const textures = new Map(),
         parts = [],
         visited = new Set();
     const nodes = [],
         occurrences = new Map();
-    let verts = 0,
-        indices = 0;
     function texture(info) {
         if (!info) return null;
         const t = doc.textures[info.index],
@@ -279,22 +347,22 @@ async function glb(bytes) {
     async function primitive(def, matrix) {
         if ((def.mode ?? 4) !== 4) bad('Export triangulated static meshes.');
         const a = def.attributes;
-        const pos = accessor(a.POSITION, [3]),
-            norm = a.NORMAL === undefined ? null : accessor(a.NORMAL, [3]);
-        const color = a.COLOR_0 === undefined ? null : accessor(a.COLOR_0, [3, 4]);
+        const pos = await accessor(a.POSITION, [3]),
+            norm = a.NORMAL === undefined ? null : await accessor(a.NORMAL, [3]);
+        const color = a.COLOR_0 === undefined ? null : await accessor(a.COLOR_0, [3, 4]);
         const material = doc.materials?.[def.material] || {},
             pbr = material.pbrMetallicRoughness || {};
         const map = pbr.baseColorTexture || material.normalTexture,
             uvTransform = map?.extensions?.KHR_texture_transform;
         const uvKey = 'TEXCOORD_' + (uvTransform?.texCoord ?? map?.texCoord ?? 0);
-        const tex = a[uvKey] === undefined ? null : accessor(a[uvKey], [2]);
+        const tex = a[uvKey] === undefined ? null : await accessor(a[uvKey], [2]);
         const [sx, sy] = uvTransform?.scale || [1, 1],
             [dx, dy] = uvTransform?.offset || [0, 0],
             angle = uvTransform?.rotation || 0;
-        const idx = def.indices === undefined ? null : accessor(def.indices, [1]);
+        const idx = def.indices === undefined ? null : await accessor(def.indices, [1]);
         const count = idx?.count ?? pos.count;
-        if ((indices += count) > 6e6 || count % 3 || (verts += pos.count) > 2e6)
-            bad('Split this model into smaller meshes.');
+        if (count % 3 || [norm, color, tex].some((attr) => attr && attr.count !== pos.count))
+            bad('Inconsistent glTF primitive data.');
         const factor = pbr.baseColorFactor ?? [1, 1, 1, 1];
         const mode = material.alphaMode ?? 'OPAQUE';
         // Keep alpha even on OPAQUE imports so the mapper can opt into
@@ -349,7 +417,9 @@ async function glb(bytes) {
         );
         if (alpha) parts.at(-1).alpha = alpha;
     }
-    async function visit(id, parent) {
+    const queue = (doc.scenes?.[doc.scene ?? 0]?.nodes || []).map((id) => [id, up]).reverse();
+    while (queue.length) {
+        const [id, parent] = queue.pop();
         if (visited.has(id)) bad('Invalid glTF scene hierarchy.');
         visited.add(id);
         const node = doc.nodes[id],
@@ -357,11 +427,12 @@ async function glb(bytes) {
         ensureFinite(matrix);
         if (node.mesh !== undefined) {
             const ext = node.extensions?.EXT_mesh_gpu_instancing?.attributes;
-            const attrs = Object.entries({ TRANSLATION: 3, ROTATION: 4, SCALE: 3 })
-                .filter(([key]) => ext?.[key] !== undefined)
-                .map(([key, size]) => [key.toLowerCase(), size, accessor(ext[key], [size])]);
+            const attrs = [];
+            for (const [key, size] of Object.entries({ TRANSLATION: 3, ROTATION: 4, SCALE: 3 }))
+                if (ext?.[key] !== undefined)
+                    attrs.push([key.toLowerCase(), size, await accessor(ext[key], [size])]);
             const count = attrs[0]?.[2].count ?? 1;
-            if (count > 20000) bad('Too many mesh instances.');
+            if (attrs.some(([, , data]) => data.count !== count)) bad('Inconsistent instance data.');
             for (let i = 0; i < count; i++) {
                 const tr = {};
                 for (const [key, size, data] of attrs)
@@ -379,19 +450,16 @@ async function glb(bytes) {
                         name: name + (occurrence > 1 ? ' (' + occurrence + ')' : ''),
                         parts: parts.slice(first),
                     });
-                if (nodes.length > 20000) bad('Too many mesh instances.');
             }
         }
-        for (const child of node.children || []) await visit(child, matrix);
+        for (let i = (node.children?.length ?? 0) - 1; i >= 0; i--) queue.push([node.children[i], matrix]);
     }
-    for (const id of doc.scenes?.[doc.scene ?? 0]?.nodes || []) await visit(id, up);
     return { parts, nodes };
 }
 export async function importModel(file) {
-    if (file.size > 256 * 1024 ** 2) bad('Keep each import under 256 MB.');
     const result = empty();
-    if (/\.obj$/i.test(file.name)) result.parts = obj(await file.text());
-    else Object.assign(result, await glb(await file.arrayBuffer()));
+    if (/\.obj$/i.test(file.name)) result.parts = await obj(file);
+    else Object.assign(result, await glb(file));
     if (!result.parts.length) bad('No static mesh found in this file.');
     const box = new Bounds();
     for (const { g } of result.parts) box.union(bounds(g));

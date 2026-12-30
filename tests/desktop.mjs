@@ -6,7 +6,8 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { unzipSync } from 'fflate';
 import { once } from 'node:events';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync } from 'node:fs';
+import { createReadStream, existsSync, mkdirSync, mkdtempSync, readFileSync, statSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { resolve, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { chromium } from 'playwright';
@@ -29,6 +30,24 @@ const errors = [];
 const click = (id) => page.locator('#' + id).click();
 const wait = (fn) => page.waitForFunction(fn);
 const screenshot = (name) => page.screenshot({ path: join(output, 'desktop-' + name + '.png') });
+async function confirmSave(dest, ext) {
+    await promisify(execFile)(
+        'powershell.exe',
+        ['-NoProfile', '-File', 'tests/save-dialog.ps1', String(host.pid), dest],
+        { windowsHide: true, timeout: 120000 }
+    );
+    await page.waitForFunction(
+        (ext) =>
+            document.querySelector('#toast').textContent ===
+            (ext === 'hesh' ? 'Project copy saved' : 'Map ZIP saved'),
+        ext
+    );
+}
+async function digest(path, start = 0) {
+    const hash = createHash('sha256');
+    for await (const chunk of createReadStream(path, { start })) hash.update(chunk);
+    return hash.digest('hex');
+}
 async function play(settings = false) {
     const start = Date.now();
     await click('play');
@@ -57,7 +76,7 @@ try {
     browser = await chromium.connectOverCDP('ws://127.0.0.1:' + port + route);
     const context = browser.contexts()[0];
     page = context.pages()[0] || (await context.waitForEvent('page'));
-    page.setDefaultTimeout(40000);
+    page.setDefaultTimeout(120000);
     page.on('console', (msg) => {
         if (msg.type() === 'error') errors.push(msg.text());
         if (['error', 'warning'].includes(msg.type())) console.log(msg.type(), msg.text().slice(0, 230));
@@ -121,17 +140,7 @@ try {
                 await click('export');
                 await click('publish');
             }
-            await promisify(execFile)(
-                'powershell.exe',
-                ['-NoProfile', '-File', 'tests/save-dialog.ps1', String(host.pid), dest],
-                { windowsHide: true, timeout: 30000 }
-            );
-            await page.waitForFunction(
-                (ext) =>
-                    document.querySelector('#toast').textContent ===
-                    (ext === 'hesh' ? 'Project copy saved' : 'Map ZIP saved'),
-                ext
-            );
+            await confirmSave(dest, ext);
             const data = readFileSync(dest);
             if (ext === 'hesh') assert.equal(data.toString('ascii', 0, 8), 'HESHST01');
             else assert(unzipSync(data)['spots/studio.world.krz']?.length);
@@ -154,6 +163,65 @@ try {
     await page.keyboard.press('Enter');
     await click('world');
     await page.locator('[data-hour="22"]').click();
+    // Optional local fixture. Start with a fresh project so the final
+    // bytes of the .hesh must be exactly the original GLB.
+    if (process.env.STUDIO_TEST_LARGE) {
+        const source = resolve(process.env.STUDIO_TEST_LARGE);
+        const size = statSync(source).size;
+        assert(size > 512 * 1024 ** 2);
+        page.setDefaultTimeout(180000);
+        const dest = join(profile, 'Large test.hesh');
+        console.log('Testing large project in', profile);
+        // Playwright's remote browser transport only accepts small file
+        // uploads. WebView2 is local, so select the actual on-disk file.
+        const session = await context.newCDPSession(page);
+        try {
+            const { root } = await session.send('DOM.getDocument');
+            const { nodeId } = await session.send('DOM.querySelector', {
+                nodeId: root.nodeId,
+                selector: '#file',
+            });
+            await session.send('DOM.setFileInputFiles', { nodeId, files: [source] });
+        } finally {
+            await session.detach();
+        }
+        await wait(
+            () =>
+                document.querySelector('#toast').textContent.includes('Model imported') &&
+                document.querySelector('#loading').hidden
+        );
+        const count = await page.locator('#count').innerText();
+        await wait(() => document.querySelector('#saved').textContent.includes('Saved locally'));
+        console.log('Imported and autosaved', size, 'bytes', count, 'objects');
+        await play();
+        await page.locator('#canvas').focus();
+        await page.keyboard.press('Control+s');
+        await confirmSave(dest, 'hesh');
+        const bytes = statSync(dest).size;
+        assert(bytes > size);
+        assert.equal(await digest(dest, bytes - size), await digest(source));
+        console.log('Verified embedded model in desktop save', bytes);
+        await click('project');
+        await click('create');
+        await click('new_blank');
+        await wait(
+            () =>
+                document.querySelector('#title').textContent !== 'Desktop test' &&
+                document.querySelector('#loading').hidden
+        );
+        const [code] = await once(launch(dest), 'exit');
+        assert.equal(code, 0);
+        await wait(
+            () =>
+                document.querySelector('#title').textContent === 'Desktop test' &&
+                document.querySelector('#loading').hidden
+        );
+        assert.equal(await page.locator('#count').innerText(), count);
+        await wait(() => document.querySelector('#saved').textContent.includes('Saved locally'));
+        await play();
+        console.log('Reopened and skated the large desktop project via Explorer');
+        page.setDefaultTimeout(120000);
+    }
     const chart = join(output, '290-textures.glb');
     if (existsSync(chart)) {
         await page.locator('#file').setInputFiles(chart);

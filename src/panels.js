@@ -35,7 +35,7 @@ const section = (inner) => '<section class="section">' + inner + '</section>';
 const slider = (key, label, value, min, max, step, unit = '') =>
     `<div class="field"><label for="${key}">${label}<span id="${key}Out">${round(value)}${unit}</span></label><input type="range" id="${key}" min="${min}" max="${max}" step="${step}" value="${value}" style="--filled:${(100 * (value - min)) / (max - min)}%"></div>`;
 const numeric = (key, label, value, min, max, step = 0.1, disabled = false) =>
-    `<label>${esc(label)}<input type="number" data-number="${key}" min="${min}" max="${max}" step="${step}" value="${round(value)}" ${disabled ? 'disabled' : ''}></label>`;
+    `<label>${esc(label)}<input type="number" data-number="${key}" min="${min}" max="${max ?? ''}" step="${step}" value="${round(value)}" ${disabled ? 'disabled' : ''}></label>`;
 const check = (id, label, value) =>
     `<label>${label}<input type="checkbox" id="${id}" ${value ? 'checked' : ''}></label>`;
 
@@ -225,10 +225,8 @@ export function inspector(app) {
             input.onchange = () => {
                 const k = input.dataset.axisKey;
                 if (!Number.isFinite(input.valueAsNumber)) return transformFields(app);
-                const max = { p: 1999, r: 36000, s: 500 }[k];
-                app.edit(
-                    () => (o[k][input.dataset.index] = clamp(+input.value, k === 's' ? 0.01 : -max, max))
-                );
+                if (k === 's' && input.valueAsNumber <= 0) return transformFields(app);
+                app.edit(() => (o[k][input.dataset.index] = input.valueAsNumber));
             };
     }
     if (!parent && o.type.startsWith('import_')) {
@@ -272,8 +270,8 @@ export function inspector(app) {
     if (ground)
         more(
             heading('Grid3x3', 'Dimensions') +
-                numeric('width', 'Length (m)', o.width, 2, 2000, 1) +
-                numeric('depth', 'Width (m)', o.depth, 2, 2000, 1)
+                numeric('width', 'Length (m)', o.width, 0.001, undefined, 1) +
+                numeric('depth', 'Width (m)', o.depth, 0.001, undefined, 1)
         );
     if (o.capture) {
         more(
@@ -296,8 +294,8 @@ export function inspector(app) {
                 '<label>Color<input type="color" id="tint" value="' +
                 o.tint +
                 '"></label>' +
-                numeric('power', 'Power', o.power, 0, 5000, 1) +
-                numeric('radius', 'Radius (m)', o.radius, 0.1, 200)
+                numeric('power', 'Power', o.power, 0, undefined, 1) +
+                numeric('radius', 'Radius (m)', o.radius, 0.1)
         );
     } else {
         if (o.type === 'edge')
@@ -306,7 +304,7 @@ export function inspector(app) {
                     '<select id="kind" aria-label="Edge type">' +
                     ['Rail', 'Ledge', 'Coping'].map((n, i) => option(i, n, i === o.kind)).join('') +
                     '</select>' +
-                    numeric('length', 'Length (m)', o.length, 0.05, 500) +
+                    numeric('length', 'Length (m)', o.length, 0.05) +
                     numeric('radius', 'Radius (m)', o.radius, 0.002, 0.25, 0.005)
             );
         else
@@ -384,7 +382,7 @@ export function inspector(app) {
     for (const input of root.querySelectorAll('[data-number]'))
         input.onchange = () => {
             const k = input.dataset.number,
-                value = clamp(input.valueAsNumber, +input.min, +input.max);
+                value = clamp(input.valueAsNumber, +input.min, input.max ? +input.max : Infinity);
             if (!Number.isFinite(value)) return inspector(app);
             app.edit(() => {
                 if (Number.isInteger(+k)) {

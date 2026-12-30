@@ -68,6 +68,7 @@ async function download(name, data) {
 export function projectBlob(doc, files) {
     const models = doc.files.map((f) => files.get(f.id));
     const header = strToU8(JSON.stringify({ doc, lengths: models.map((f) => f.size) }));
+    if (header.length > 0xffffffff) throw Error('Project metadata exceeds the 32-bit .hesh header field.');
     return new Blob(['HESHST01', new Uint32Array([header.length]), header, ...models]);
 }
 export function exportProject(doc, files) {
@@ -78,14 +79,17 @@ export async function openProject(blob) {
     if (head.byteLength !== 12 || new TextDecoder().decode(head.slice(0, 8)) !== 'HESHST01')
         throw Error('Choose an editable .hesh project.');
     let start = 12 + new DataView(head).getUint32(8, true);
-    if (start > 16 * 1024 * 1024 || start > blob.size) throw Error('Invalid project header.');
+    if (start > blob.size) throw Error('Invalid project header.');
     const { doc, lengths } = JSON.parse(await blob.slice(12, start).text());
     const files = new Map(),
         ids = new Map();
-    if (lengths.length !== doc.files.length || lengths.length > 256) throw Error('Invalid model list.');
+    if (!Array.isArray(lengths) || !Array.isArray(doc?.files) || lengths.length !== doc.files.length)
+        throw Error('Invalid model list.');
     for (const [i, f] of doc.files.entries()) {
         const len = lengths[i];
-        if (!Number.isInteger(len) || len < 1 || len > 256 * 1024 ** 2) throw Error('Invalid model data.');
+        if (!Number.isSafeInteger(len) || len < 1 || len > blob.size - start)
+            throw Error('Invalid model data.');
+        if (typeof f.id !== 'string' || ids.has(f.id)) throw Error('Invalid model ID.');
         const id = 'import_' + crypto.randomUUID();
         ids.set(f.id, id);
         f.id = id;
@@ -178,7 +182,7 @@ export async function exportMap(build, card) {
         )
     );
     files['INSTALL.txt'] = strToU8(
-        'This ZIP contains compiled level data. Use a matching Hesh Studio runtime. The legacy 0.2 browser kit supports at most 64 texture pairs and 150,000 collision faces and lacks GLB transparency. Extract into site/game and open /game/studio.html on its server. For desktop play, share your .hesh project and press P in Studio 0.5.1 or later.'
+        'This ZIP contains compiled level data. Use a matching Hesh Studio runtime. The legacy 0.2 browser kit cannot play all Studio maps. Extract into site/game and open /game/studio.html on its server. For desktop play, share your .hesh project and press P in Studio 0.5.2 or later.'
     );
     return download(metadata.name + ' - Hesh map.zip', zipSync(files, { level: 0 }));
 }

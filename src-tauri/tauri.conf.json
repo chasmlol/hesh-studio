@@ -1,7 +1,7 @@
 {
   "productName": "Hesh Studio",
   "identifier": "com.chasmlol.heshstudio",
-  "version": "0.5.1",
+  "version": "0.5.2",
   "plugins": {
     "updater": {
       "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEJDNEQzNTQwQjg5ODIwOEQKUldTTklKaTRRRFZOdkxmOFN0Z25Ca0JKRU9va3d0cjh1K1BZdzlmbGtSM21YNFNhamZtUzVwSkMK",

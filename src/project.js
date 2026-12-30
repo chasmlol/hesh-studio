@@ -194,13 +194,12 @@ export function validate(doc, kit) {
     const assert = (b) => {
         if (!b) throw Error('Invalid Hesh Studio project. Check the file version and map data.');
     };
-    const num = (n, min, max) => Number.isFinite(n) && n >= min && n <= max;
+    const num = (n, min = -Infinity, max = Infinity) =>
+        Number.isFinite(n) && Number.isFinite(Math.fround(n)) && n >= min && n <= max;
     const triple = (v, min, max) => Array.isArray(v) && v.length === 3 && v.every((x) => num(x, min, max));
-    const str = (x) => typeof x === 'string' && x.length <= 160;
-    assert(doc?.heshStudio === 1 && str(doc.title) && Array.isArray(doc.files) && doc.files.length <= 256);
-    assert(
-        Array.isArray(doc.items) && doc.items.length <= 5000 && (!doc.base || Object.hasOwn(games, doc.base))
-    );
+    const str = (x) => typeof x === 'string';
+    assert(doc?.heshStudio === 1 && str(doc.title) && Array.isArray(doc.files));
+    assert(Array.isArray(doc.items) && (!doc.base || Object.hasOwn(games, doc.base)));
     const files = new Set(),
         keys = new Set();
     for (const f of doc.files) {
@@ -215,13 +214,10 @@ export function validate(doc, kit) {
     }
     for (const [i, key] of environmentKeys.entries()) assert(num(doc.env?.[key], 0, [24, 360, 3, 3, 100][i]));
     assert(doc.items.filter((o) => o.type === 'ground').length <= 1);
-    let total = 0;
     for (const root of doc.items) {
-        if (root.children !== undefined)
-            assert(files.has(root.type) && Array.isArray(root.children) && root.children.length <= 20000);
+        if (root.children !== undefined) assert(files.has(root.type) && Array.isArray(root.children));
         assert(root.mesh === undefined);
         for (const o of [root, ...(root.children || [])]) {
-            assert(++total <= 30000);
             if (o !== root)
                 assert(
                     ['source', 'blend', 'opaque', 'mask'].includes(o.alphaMode ?? 'source') &&
@@ -241,7 +237,7 @@ export function validate(doc, kit) {
                 (d || files.has(o.type)) && str(o.key) && !keys.has(o.key) && o.key !== 'base' && str(o.name)
             );
             keys.add(o.key);
-            assert(triple(o.p, -1999, 1999) && triple(o.r, -36000, 36000) && triple(o.s, 0.01, 500));
+            assert(triple(o.p) && triple(o.r) && triple(o.s) && o.s.every((x) => Math.fround(x) > 0));
             assert(Number.isInteger(o.surface) && num(o.surface, -1, 9) && /^#[a-f0-9]{6}$/i.test(o.tint));
             assert(!o.material || Object.hasOwn(kit.materials, o.material));
             assert(!o.text || str(o.text));
@@ -254,15 +250,17 @@ export function validate(doc, kit) {
                 assert(o.solid && (o.type.startsWith('import_') || ['cube', 'cylinder'].includes(o.type)));
             if (o.type === 'ground')
                 assert(
-                    num(o.width, 2, 2000) &&
-                        num(o.depth, 2, 2000) &&
+                    num(o.width, 0) &&
+                        o.width > 0 &&
+                        num(o.depth, 0) &&
+                        o.depth > 0 &&
                         o.p.every((x) => !x) &&
                         o.s.every((x) => x === 1) &&
                         o.r.every((x) => !x)
                 );
             if (o.type === 'edge')
-                assert(num(o.length, 0.05, 500) && num(o.radius, 0.002, 0.25) && [0, 1, 2].includes(o.kind));
-            if (o.type === 'light') assert(num(o.radius, 0.1, 200) && num(o.power, 0, 5000));
+                assert(num(o.length, 0.05) && num(o.radius, 0.002, 0.25) && [0, 1, 2].includes(o.kind));
+            if (o.type === 'light') assert(num(o.radius, 0.1) && num(o.power, 0));
         }
     }
     return doc;

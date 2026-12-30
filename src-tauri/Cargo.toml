@@ -1,6 +1,6 @@
 [package]
 name = "hesh-studio"
-version = "0.5.1"
+version = "0.5.2"
 edition = "2021"
 publish = false
 
@@ -9,6 +9,7 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 serde_json = "1"
+tempfile = "3"
 tauri = { version = "2", default-features = false, features = ["wry", "common-controls-v6"] }
 tauri-plugin-single-instance = "2"
 rfd = { version = "0.17", default-features = false }

@@ -2,7 +2,6 @@ import { worldMatrix } from './groups.js';
 import { Color, product, normalMatrix } from './math.js';
 import { V, rad, transform } from './kit.js';
 
-export const collisionLimit = 2_000_000;
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const textureIds = new WeakMap();
 function textureId(source) {
@@ -93,9 +92,15 @@ const v = new V(),
     a = new V(),
     b = new V(),
     t = new V();
+const finite = (x) => Number.isFinite(Math.fround(x));
 function check(p) {
-    if (!(Math.max(Math.abs(p.x), Math.abs(p.y), Math.abs(p.z)) < 2000))
-        throw Error('Keep all geometry within 2 km of the origin.');
+    if (!finite(p.x) || !finite(p.y) || !finite(p.z)) throw Error('Invalid geometry coordinates.');
+}
+// Rust receives each compiled buffer as one wasm32 slice. The source model
+// and editable project are independent of that address space.
+function payload(bytes, label) {
+    if (bytes > 0x7fffffff) throw Error('The compiled ' + label + ' cannot fit in one wasm32 slice.');
+    return new Uint8Array(bytes);
 }
 function put(target, i, p) {
     target[i] = p.x;
@@ -191,22 +196,12 @@ export function compile(doc, entries, kit, { preview = false, cached = null } = 
     }
     spawn ??= fallBack;
     if (!preview && !spawn) throw Error('Add a skater start before playing.');
-    if (Object.values(spots).some((p) => p.some((x) => !Number.isFinite(x) || Math.abs(x) >= 2000)))
-        throw Error('Move your start inside the map bounds.');
+    if (Object.values(spots).some((p) => !p.every(finite))) throw Error('Invalid start coordinates.');
     if (!preview && (!nt || !ni)) throw Error('Add a solid floor or a skateable mesh.');
-    if (nv > 2e6 || ni > 6e6)
-        throw Error('Reduce the rendered level to two million vertices and two million triangles.');
-    if (nt > collisionLimit)
-        throw Error(
-            'The map has ' +
-                nt.toLocaleString() +
-                ' collision faces. Studio allows 2,000,000. Disable collision on decoration or add a simpler collision-only mesh.'
-        );
-    if (rails.length > 25000) throw Error('Hesh allows 25,000 grind segments.');
     // KRM2 stores a 32-bit slot for each nonempty draw, one or more triangles per slot.
     const header = 4 + 3 * batches.size,
         io = header + 16 * nv;
-    const mesh = cached?.mesh ?? new Uint8Array(4 * (io + ni));
+    const mesh = cached?.mesh ?? payload(4 * (io + ni), 'mesh');
     const u = new Uint32Array(mesh.buffer),
         f = new Float32Array(mesh.buffer);
     if (!cached) u.set([0x324d524b, nv, ni, batches.size]);
@@ -278,7 +273,7 @@ export function compile(doc, entries, kit, { preview = false, cached = null } = 
         }
         return { mesh, materials, spans, sky, ambient, bounds, metadata: { lights: lamps } };
     }
-    const world = new Uint8Array(16 + nt * 76 + rails.length * 64);
+    const world = payload(16 + nt * 76 + rails.length * 64, 'collision data');
     const words = new Uint32Array(world.buffer),
         floats = new Float32Array(world.buffer);
     words.set([0x44574b53, 2, nt, rails.length]);
@@ -310,7 +305,6 @@ export function compile(doc, entries, kit, { preview = false, cached = null } = 
         words.set(e.slice(13), off + 13);
         off += 16;
     }
-    if (lamps.length > 1024) throw Error('Hesh supports up to 1,024 lights on a map.');
     const { sky, ambient } = lighting(doc.env);
     const metadata = {
         id: 'studio',
