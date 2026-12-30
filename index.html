@@ -1,0 +1,180 @@
+<!doctype html>
+<html lang="en">
+    <head>
+        <meta charset="UTF-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1" />
+        <meta name="theme-color" content="#1b1c1e" />
+        <link rel="icon" href="./game/hesh-icon.webp" />
+        <title>Hesh Studio</title>
+    </head>
+    <body>
+        <header>
+            <div class="brand"><img src="./game/art/ui_logo.webp" alt="Hesh" /><strong>STUDIO</strong></div>
+            <i class="divider"></i>
+            <button id="project" title="Project menu">
+                <span id="title">Switchyard</span><i data-icon="ChevronDown"></i>
+            </button>
+            <span id="saved"></span>
+            <div class="space"></div>
+            <button class="icon" id="undo" title="Undo (Ctrl Z)"><i data-icon="Undo2"></i></button>
+            <button class="icon" id="redo" title="Redo (Ctrl Shift Z)"><i data-icon="Redo2"></i></button>
+            <i class="divider"></i>
+            <button id="import" title="Import Blender geometry">
+                <i data-icon="Import"></i><span>Import</span>
+            </button>
+            <button id="export" title="Save a project file or build a map">
+                <i data-icon="Download"></i><span>Export</span>
+            </button>
+            <button id="settings" class="icon" title="Settings"><i data-icon="Settings"></i></button>
+            <button id="help" class="icon" title="Controls and help (?)">
+                <i data-icon="CircleHelp"></i>
+            </button>
+            <button id="play" class="accent"><i data-icon="Play"></i>Play<span class="key">P</span></button>
+        </header>
+        <div id="layout">
+            <aside id="left">
+                <div class="tabs">
+                    <button id="assetsTab" class="active"><i data-icon="Boxes"></i>Assets</button
+                    ><button id="sceneTab">
+                        <i data-icon="Layers3"></i>Scene <small id="count"></small>
+                    </button>
+                </div>
+                <div class="browser">
+                    <label class="search"
+                        ><i data-icon="Search"></i
+                        ><input
+                            type="search"
+                            id="search"
+                            autocomplete="off"
+                            placeholder="Search assets"
+                        /><kbd>/</kbd></label
+                    >
+                    <div id="filters">
+                        <div class="selectBox">
+                            <i data-icon="ListFilter"></i
+                            ><select id="group" aria-label="Asset category"></select
+                            ><i data-icon="ChevronDown"></i>
+                        </div>
+                        <button id="stars" class="icon" title="Show favorites">
+                            <i data-icon="Star"></i>
+                        </button>
+                    </div>
+                </div>
+                <div id="library"></div>
+                <button class="importModel" id="addModel"><i data-icon="Plus"></i> Import model</button>
+            </aside>
+            <main id="view">
+                <iframe id="game" title="Hesh engine" tabindex="-1" allow="gamepad; autoplay"></iframe>
+                <canvas id="canvas" tabindex="0" aria-label="3D map viewport"></canvas>
+                <div class="tools glass">
+                    <button data-tool="select" class="icon" title="Select (Q)">
+                        <i data-icon="MousePointer2"></i>
+                    </button>
+                    <button data-tool="translate" class="icon active" title="Move (W)">
+                        <i data-icon="Move"></i>
+                    </button>
+                    <button data-tool="rotate" class="icon" title="Rotate (E)">
+                        <i data-icon="Rotate3d"></i>
+                    </button>
+                    <button data-tool="scale" class="icon" title="Scale (R)">
+                        <i data-icon="Scaling"></i>
+                    </button>
+                    <i class="divider"></i>
+                    <button id="focus" class="icon" title="Frame selection (F)">
+                        <i data-icon="Scan"></i>
+                    </button>
+                    <button id="draw" class="icon" title="Draw a grind line (G)">
+                        <i data-icon="Route"></i>
+                    </button>
+                    <button id="spawn" class="icon" title="Place a start (X)">
+                        <i data-icon="Flag"></i>
+                    </button>
+                </div>
+                <div id="axis" aria-label="Camera views">
+                    <button data-axis="0,-0.001,1" title="Top view">Z</button>
+                    <button data-axis="1,0,0" title="Side view">X</button>
+                    <button data-axis="0,-1,0" title="Front view">Y</button>
+                    <button id="home" title="Reset view (Home)"><i data-icon="Box"></i></button>
+                </div>
+                <div id="hud" class="glass">
+                    <button id="grid" class="icon" title="Toggle grid"><i data-icon="Grid3x3"></i></button>
+                    <i class="divider"></i>
+                    <button id="snap" class="icon active" title="Toggle snapping (Shift S)">
+                        <i data-icon="Magnet"></i>
+                    </button>
+                    <select id="step" title="Snap spacing">
+                        <option value=".05">0.05 m</option>
+                        <option value=".1">0.1 m</option>
+                        <option value=".25" selected>0.25 m</option>
+                        <option value=".5">0.5 m</option>
+                        <option value="1">1 m</option>
+                        <option value="2">2 m</option>
+                    </select>
+                </div>
+                <div id="viewtools" class="glass">
+                    <button id="expand" class="icon" title="Hide sidebars (Tab)">
+                        <i data-icon="Maximize2"></i>
+                    </button>
+                </div>
+                <span id="tip" hidden></span>
+            </main>
+            <aside id="right">
+                <div class="tabs">
+                    <button id="inspector"><i data-icon="SlidersHorizontal"></i>Inspector</button
+                    ><button class="active" id="world"><i data-icon="Sun"></i>World</button>
+                </div>
+                <div id="properties"></div>
+            </aside>
+        </div>
+        <footer>
+            <span><b></b><span id="engine">Starting editor</span></span>
+            <i class="divider"></i><span id="stats"></span>
+            <div class="space"></div>
+            <span><i data-icon="Mouse"></i> Drag to orbit</span>
+            <span>Right drag to pan</span>
+            <span>Scroll to zoom</span>
+            <button id="shortcuts" title="Keyboard shortcuts"><i data-icon="Keyboard"></i> Shortcuts</button>
+        </footer>
+        <div id="toast" role="status" hidden></div>
+        <div id="loading">
+            <img src="./game/art/ui_logo.webp" alt="" /><span id="progress">Opening Studio…</span>
+        </div>
+        <dialog id="preferences" aria-labelledby="settingsTitle">
+            <div class="dialogHeader">
+                <h2 id="settingsTitle">Settings</h2>
+                <button id="closeSettings" class="icon" title="Close settings"><i data-icon="X"></i></button>
+            </div>
+            <nav id="settingTabs" aria-label="Settings categories"></nav>
+            <div id="settingRows"></div>
+            <div class="settingFooter">
+                <span id="settingStatus" role="status">Saved on this device</span>
+                <button id="doneSettings" class="accent">Done</button>
+            </div>
+        </dialog>
+        <dialog id="modal">
+            <div class="dialogHeader">
+                <h2></h2>
+                <button id="close" class="icon" title="Close"><i data-icon="X"></i></button>
+            </div>
+            <div id="content"></div>
+        </dialog>
+        <input hidden id="file" type="file" multiple accept=".glb,.obj,.hesh" />
+        <section id="session">
+            <div class="rideTools glass">
+                <button id="stop" class="accent">
+                    <i data-icon="Square"></i>Back to Studio <kbd>Esc</kbd></button
+                ><select id="starts" aria-label="Skate from"></select
+                ><button id="restart" class="icon" title="Restart (Home)">
+                    <i data-icon="RotateCcw"></i>
+                </button>
+                <button id="rideSettings" class="icon" title="Settings"><i data-icon="Settings"></i></button>
+            </div>
+            <div id="telemetry" class="glass"></div>
+            <div class="rideKeys glass">
+                <kbd>W</kbd> Push　<kbd>A</kbd> <kbd>D</kbd> Steer　<kbd>Space</kbd> Ollie　<kbd>C</kbd>
+                Grind　<kbd>F</kbd> Step off
+            </div>
+        </section>
+        <script type="module" src="/src/main.js"></script>
+    </body>
+</html>

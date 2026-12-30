@@ -1,0 +1,39 @@
+HESH STUDIO    /    Map maker's quick start
+
+Run the Windows x64 installer and open Hesh Studio from Start. You need a
+WebGPU-capable PC. Setup can download WebView2 if it is missing. The editor
+and Play work locally. Allow the first map a moment to load.
+
+The gear in the editor and Play opens Settings. Sound controls volume and
+echo. Use Test sound to check it. Play pauses while Settings is open.
+Your preferences stay on this PC and are never baked into a map.
+
+1. Open the project menu beside the Hesh logo to start a new map. Switchyard is
+   an editable example. The four original levels are also available as bases.
+2. Drag a part onto a surface. Adjust it in Inspector. In World, choose the time
+   and lighting. Drag the blue square on the move tool to keep the same height.
+   To use existing map scenery, choose World > Capture map asset
+   on a base map. Resize the box, name the selection and save to Captured.
+3. Drop a static GLB or OBJ on the viewport. Use File > Export > glTF 2.0 > GLB
+   in Blender, with +Y Up and embedded textures. Or drop a .blend onto Blender
+   to GLB.cmd on a PC with Blender installed. It exports visible geometry beside
+   the original file. Use only trusted Blender files. Select a model and choose
+   Update all copies in Inspector to load a revised export in the same places.
+4. Press X and click a surface to place your start. Rotate its arrow with E.
+   Press G and pick both ends along a custom rail to make it grindable.
+5. Press P to skate. W pushes, A/D steer, Space pops, C grinds, F steps off,
+   Home restarts and Esc goes back to the same view in Studio.
+6. Ctrl S saves an editable .hesh copy including imported models. Open it
+   by double-clicking or dropping it on Studio. Send that file to a mapper
+   using the same version. Autosaves stay in the app, separate from any old
+   browser saves. Use Ctrl S in the earlier editor to transfer those.
+
+The Blender conversion helper is under Help in the installation folder.
+The ZIP export is map data for the older 0.2 browser kit. To test a map
+in this app, open the .hesh file and press P.
+
+Viewport controls
+Drag to orbit, right drag to pan, wheel to zoom, arrows to move, F to frame.
+Shift-click selects several objects. Q selects, W moves, E rotates, R scales.
+Ctrl D duplicates. Delete removes. Ctrl Z undoes. Ctrl Shift Z redoes.
+The eye in Scene hides an object from both the viewport and the game.

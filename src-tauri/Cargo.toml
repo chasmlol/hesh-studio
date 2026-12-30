@@ -1,0 +1,20 @@
+[package]
+name = "hesh-studio"
+version = "0.3.0"
+edition = "2021"
+publish = false
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", default-features = false, features = ["wry", "common-controls-v6"] }
+tauri-plugin-single-instance = "2"
+rfd = { version = "0.17", default-features = false }
+
+[features]
+custom-protocol = ["tauri/custom-protocol"]
+
+[profile.release]
+strip = true
+opt-level = 2

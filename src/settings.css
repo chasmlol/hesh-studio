@@ -1,0 +1,111 @@
+#preferences {
+    width: min(660px, 95vw);
+    overflow: hidden;
+}
+#preferences[open] {
+    display: flex;
+    flex-direction: column;
+}
+#settingTabs,
+.settingFooter,
+.settingLine,
+.settingControl,
+.soundActions {
+    display: flex;
+    align-items: center;
+}
+#settingTabs {
+    gap: 4px;
+    padding: 12px 20px;
+    overflow-x: auto;
+    background: var(--bar);
+}
+#settingTabs button {
+    flex: 1;
+    color: var(--muted);
+}
+#settingTabs [aria-pressed='true'] {
+    color: var(--highlight);
+    background: #ff60351f;
+}
+#settingRows {
+    overflow-y: auto;
+    max-height: 57vh;
+    padding: 0 22px;
+}
+#settingRows h3 {
+    font-size: 12px;
+    color: var(--highlight);
+    margin: 20px 0 4px;
+}
+.settingLine {
+    min-height: 82px;
+    justify-content: space-between;
+    gap: 20px;
+    padding: 14px 0;
+}
+.settingLine + .settingLine {
+    border-top: 1px solid var(--stroke);
+}
+.settingLine strong {
+    font-weight: 590;
+}
+.settingLine small {
+    display: block;
+    margin-top: 5px;
+    font-size: 12px;
+    color: var(--muted);
+    line-height: 1.5;
+}
+.settingControl {
+    flex: 0 0 42%;
+    justify-content: flex-end;
+    gap: 5px;
+}
+.settingControl button,
+.soundActions button {
+    background: #ffffff0d;
+}
+.settingControl button:has(svg) {
+    padding: 0 7px;
+}
+.settingControl button:nth-child(2):not(:last-child) {
+    flex: 1;
+    max-width: 144px;
+    text-transform: capitalize;
+}
+.settingControl output {
+    min-width: 54px;
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+}
+.soundActions {
+    justify-content: flex-end;
+    gap: 8px;
+    padding: 4px 0 20px;
+}
+.settingFooter {
+    gap: 10px;
+    justify-content: space-between;
+    padding: 13px 22px;
+    border-top: 1px solid var(--stroke);
+}
+#settingStatus {
+    color: var(--muted);
+    font-size: 12px;
+}
+#doneSettings {
+    min-width: 80px;
+}
+body.hideHints .rideKeys,
+body.hideSpeed #telemetry {
+    display: none;
+}
+@media (max-width: 540px) {
+    .settingLine {
+        display: block;
+    }
+    .settingControl {
+        margin-top: 10px;
+    }
+}

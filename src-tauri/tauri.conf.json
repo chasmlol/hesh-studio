@@ -1,0 +1,57 @@
+{
+  "productName": "Hesh Studio",
+  "identifier": "com.chasmlol.heshstudio",
+  "version": "0.3.0",
+  "build": {
+    "beforeBuildCommand": "node tools/desktop.mjs",
+    "frontendDist": "../target/desktop"
+  },
+  "app": {
+    "security": {
+      "csp": "default-src 'self'; connect-src 'self' ipc: https://ipc.localhost http://ipc.localhost blob:; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; object-src 'none'; base-uri 'none'"
+    },
+    "windows": [
+      {
+        "label": "main",
+        "title": "Hesh Studio",
+        "width": 1480,
+        "height": 930,
+        "minWidth": 960,
+        "minHeight": 640,
+        "center": true,
+        "dragDropEnabled": false,
+        "useHttpsScheme": true
+      }
+    ]
+  },
+  "bundle": {
+    "active": true,
+    "targets": [
+      "nsis"
+    ],
+    "icon": [
+      "icons/icon.ico",
+      "icons/icon.png"
+    ],
+    "fileAssociations": [
+      {
+        "ext": [
+          "hesh"
+        ],
+        "name": "Hesh Studio map",
+        "description": "Hesh Studio map",
+        "role": "Editor"
+      }
+    ],
+    "resources": { "../target/desktop-docs/": "Help/" },
+    "windows": {
+      "webviewInstallMode": {
+        "type": "downloadBootstrapper"
+      },
+      "nsis": {
+        "installMode": "currentUser",
+        "compression": "zlib"
+      }
+    }
+  }
+}

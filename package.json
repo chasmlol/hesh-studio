@@ -1,0 +1,27 @@
+{
+    "name": "hesh-studio",
+    "version": "0.3.0",
+    "private": true,
+    "type": "module",
+    "scripts": {
+        "dev": "vite --host 127.0.0.1 --port 8990 --strictPort",
+        "build": "vite build",
+        "desktop": "cargo tauri build --ci --bundles nsis",
+        "test:desktop": "node tests/desktop.mjs"
+    },
+    "dependencies": {
+        "@fontsource-variable/inter": "^5.2.8",
+        "@tauri-apps/api": "^2.13.0",
+        "earcut": "^3.3.0",
+        "fflate": "^0.8.2",
+        "lucide": "^0.544.0",
+        "polygon-clipping": "^0.15.7"
+    },
+    "devDependencies": {
+        "esbuild": "^0.28.2",
+        "playwright": "^1.56.1",
+        "prettier": "^3.6.2",
+        "vite": "^7.3.1"
+    },
+    "license": "MIT"
+}

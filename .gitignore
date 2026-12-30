@@ -1,0 +1,14 @@
+node_modules/
+target/
+src-tauri/gen/
+dist/
+public/game/
+public/kit/
+release/
+test-results/
+__pycache__/
+*.log
+*.zip
+.env*
+output/
+.playwright-cli/
