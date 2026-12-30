@@ -195,8 +195,11 @@ export function mount() {
             `
         <p>Drag an asset onto a surface or click its thumbnail to add it at the centre of the view. Pick it to change its dimensions, material and collision.</p>
         <dl>${[
-            ['Orbit / pan / zoom', 'Drag / right drag / wheel'],
-            ['Move camera', 'Arrow keys'],
+            ['Fly / look around', 'Hold RMB + WASD / mouse'],
+            ['Fly down / up', 'RMB + Q / E'],
+            ['Boost / change fly speed', 'RMB + Shift / wheel'],
+            ['Orbit / pan / zoom', 'Drag / middle drag / wheel'],
+            ['Pan camera', 'Shift + drag or arrow keys'],
             ['Select several', 'Shift + click'],
             ['Select / move / rotate / scale', 'Q W E R'],
             ['Frame selection / reset', 'F / Home'],

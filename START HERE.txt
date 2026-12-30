@@ -34,11 +34,14 @@ Your preferences stay on this PC and are never baked into a map.
 
 The Blender conversion helper is under Help in the installation folder.
 ZIP exports are compiled map data. The old browser kit lacks the new collision
-limit and transparency support. To skate a map, open its .hesh in Studio 0.5
-or newer and press P.
+limit and transparency support. Maps with more than 64 texture pairs need
+Studio 0.5.1 or newer. To skate a map, open its .hesh in the current app
+and press P.
 
 Viewport controls
-Drag to orbit, right drag to pan, wheel to zoom, arrows to move, F to frame.
+Hold the right mouse button to look around and fly with WASD. Q goes down,
+E goes up, Shift boosts speed and the wheel adjusts speed. Release to edit.
+Drag to orbit, middle-drag or Shift-drag to pan, wheel to zoom, F to frame.
 Shift-click selects several objects. Q selects, W moves, E rotates, R scales.
 Ctrl D duplicates. Delete removes. Ctrl Z undoes. Ctrl Shift Z redoes.
 The eye in Scene hides an object from both the viewport and the game.

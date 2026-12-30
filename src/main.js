@@ -46,6 +46,7 @@ class Studio {
     }
     async task(text, work) {
         if (this.busy) return;
+        this.view.stopFlight();
         this.busy = true;
         dismiss();
         loading(text);
@@ -632,7 +633,7 @@ class Studio {
                     'Hesh level data, radar, cover image and imported textures.'
                 ) +
                 (desktop
-                    ? '<p>Send a <b>.hesh</b> file to another mapper. They can open it and press <b>P</b> to skate. The ZIP holds map data. The old 0.2 browser kit cannot load more than 150,000 collision faces or show the new GLB transparency.</p>'
+                    ? '<p>Send a <b>.hesh</b> file to another mapper. They can open it and press <b>P</b> to skate. The ZIP holds map data. The old 0.2 browser kit is limited to 64 texture pairs and 150,000 collision faces and lacks GLB transparency.</p>'
                     : '<p>For a playable build, extract the map ZIP into <b>site/game</b> in the browser release. Start its launcher, then open <b>/game/studio.html</b> on that server.</p>')
         );
         $('download').onclick = () => this.backup();
@@ -722,6 +723,7 @@ class Studio {
                 return;
             }
             if (!this.doc || this.busy || this.view.drag || $('modal').open) return;
+            if (this.view.flightKey(e)) return;
             const k = e.key.toLowerCase();
             if (e.target.matches('input,select,textarea')) {
                 if ((e.ctrlKey || e.metaKey) && (k === 's' || k === 'o')) e.target.blur();

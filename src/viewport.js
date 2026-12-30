@@ -106,10 +106,11 @@ export class Viewport {
     redraw(scene = true) {
         this.dirty ||= scene;
         if (this.queued) return;
-        this.queued = requestAnimationFrame(() => {
+        this.queued = requestAnimationFrame((now) => {
             this.queued = 0;
             if (this.paused) return;
             try {
+                if (this.flight) this.moveFlight(now);
                 if (this.dirty) this.draw();
                 this.dirty = false;
                 this.overlay.draw(this);
@@ -306,19 +307,113 @@ export class Viewport {
         this.events.moving();
         this.redraw();
     }
+    flySpeed = 8;
+    flyKeys = new Set();
+    startFlight(e) {
+        const c = this.canvas;
+        this.flight = { id: e.pointerId, last: performance.now(), boost: e.shiftKey };
+        this.hover = undefined;
+        c.style.cursor = 'none';
+        c.parentElement.classList.add('flying');
+        this.showSpeed();
+        this.redraw(false);
+        // Pointer capture still permits dragging in a WebView that denies lock.
+        // With lock, looking around continues past the edges of the screen.
+        try {
+            c.requestPointerLock?.()?.catch(() => {});
+        } catch {}
+    }
+    showSpeed() {
+        const speed = this.flySpeed * (this.flight.boost ? 3 : 1);
+        document.getElementById('flySpeed').textContent = Number(speed.toFixed(1)) + ' m/s';
+    }
+    stopFlight() {
+        if (!this.flight) return;
+        const c = this.canvas,
+            { id } = this.flight;
+        this.flight = null;
+        c.parentElement.classList.remove('flying');
+        c.style.cursor = '';
+        if (document.pointerLockElement === c) document.exitPointerLock();
+        if (c.hasPointerCapture(id)) c.releasePointerCapture(id);
+        this.redraw(false);
+    }
+    flightKey(e) {
+        // A key can still be repeating after RMB goes up. Don't let it
+        // select a tool, pan, or toggle snapping until the next press.
+        if (!this.flight) return e.repeat && this.flyKeys.has(e.code);
+        e.preventDefault();
+        if (e.key === 'Escape') this.stopFlight();
+        else {
+            this.flight.boost = e.shiftKey;
+            this.showSpeed();
+            if (/^Key[WASDQE]$/.test(e.code)) {
+                if (!this.flyKeys.size) this.flight.last = performance.now();
+                this.flyKeys.add(e.code);
+                this.redraw(false);
+            }
+        }
+        return true;
+    }
+    moveFlight(now) {
+        const flight = this.flight;
+        const held = (key) => Number(this.flyKeys.has('Key' + key));
+        const forward = held('W') - held('S'),
+            right = held('D') - held('A'),
+            up = held('E') - held('Q');
+        if (!forward && !right && !up) return;
+        const dt = clamp((now - flight.last) / 1000, 0, 0.05);
+        flight.last = now;
+        this.camera.fly(forward, right, up, dt * this.flySpeed * (flight.boost ? 3 : 1));
+        this.dirty = true;
+        this.redraw(false);
+    }
     input() {
         const c = this.canvas;
+        window.addEventListener('keyup', (e) => {
+            this.flyKeys.delete(e.code);
+            if (this.flight) {
+                this.flight.boost = e.shiftKey;
+                this.showSpeed();
+                this.redraw(false);
+            }
+        });
+        const cancel = () => {
+            this.stopFlight();
+            this.flyKeys.clear();
+        };
+        window.addEventListener('blur', cancel);
+        document.addEventListener('visibilitychange', () => {
+            if (document.hidden) cancel();
+        });
+        document.addEventListener('pointerlockchange', () => {
+            if (document.pointerLockElement === c) {
+                if (this.flight) this.flight.locked = true;
+                else document.exitPointerLock();
+            } else if (this.flight?.locked) this.stopFlight();
+        });
+        window.addEventListener('mouseup', (e) => {
+            if (e.button === 2) this.stopFlight();
+        });
         c.oncontextmenu = (e) => e.preventDefault();
         c.onpointerdown = (e) => {
-            if (this.down || this.paused) return;
-            const [x, y] = screen(e, c);
-            this.down = { x, y, sx: x, sy: y, button: e.button, id: e.pointerId };
+            if (this.down || this.flight || this.paused) return;
             c.setPointerCapture(e.pointerId);
             c.focus({ preventScroll: true });
+            if (e.button === 2) return this.startFlight(e);
+            const [x, y] = screen(e, c);
+            this.down = { x, y, sx: x, sy: y, button: e.button, id: e.pointerId };
             const h = e.button === 0 && this.overlay.hit(x, y);
             if (h) this.beginDrag(h, x, y);
         };
         c.onpointermove = (e) => {
+            if (this.flight) {
+                if (this.flight.id !== e.pointerId) return;
+                if (!(e.buttons & 2)) return this.stopFlight();
+                this.camera.turn(e.movementX, e.movementY);
+                this.redraw();
+                return;
+            }
             const [x, y] = screen(e, c),
                 d = this.down;
             if (!d) {
@@ -341,6 +436,10 @@ export class Viewport {
             this.redraw();
         };
         const release = (e) => {
+            if (this.flight?.id === e.pointerId) {
+                if (e.type !== 'lostpointercapture' || document.pointerLockElement !== c) this.stopFlight();
+                return;
+            }
             if (!this.down || this.down.id !== e.pointerId) return;
             const d = this.down;
             this.down = null;
@@ -363,6 +462,15 @@ export class Viewport {
                 e.preventDefault();
                 if (this.drag) return;
                 const delta = e.deltaY * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? c.clientHeight : 1);
+                if (this.flight) {
+                    this.flySpeed = clamp(
+                        this.flySpeed * Math.exp(-clamp(delta, -400, 400) * 0.0025),
+                        0.5,
+                        80
+                    );
+                    this.showSpeed();
+                    return;
+                }
                 const hit = delta < 0 ? this.pick(...screen(e, c), true) : null;
                 this.camera.zoom(clamp(delta, -400, 400), hit?.o ? hit.point : null);
                 this.redraw();

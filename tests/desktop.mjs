@@ -79,6 +79,20 @@ try {
     await wait(() => document.querySelector('.tile img')?.naturalWidth);
     console.log('Loaded', await page.title(), await page.locator('#title').innerText());
     await screenshot('studio');
+    const view = await page.locator('#canvas').boundingBox();
+    await page.mouse.move(view.x + view.width / 2, view.y + view.height / 2);
+    await page.mouse.down({ button: 'right' });
+    await page.locator('#flyHint').waitFor();
+    await page.keyboard.down('w');
+    await page.mouse.move(view.x + view.width / 2 + 50, view.y + view.height / 2 - 30, { steps: 5 });
+    await page.keyboard.down('Shift');
+    assert.equal(await page.locator('#flySpeed').innerText(), '24 m/s');
+    await page.keyboard.up('Shift');
+    await page.keyboard.up('w');
+    await page.mouse.up({ button: 'right' });
+    await page.locator('#flyHint').waitFor({ state: 'hidden' });
+    await click('home');
+    console.log('Entered and left fly mode in WebView2');
     if (process.env.STUDIO_TEST_FEED) {
         await click('settings');
         await page.locator('#settingTabs').getByText('Updates', { exact: true }).click();
@@ -140,6 +154,19 @@ try {
     await page.keyboard.press('Enter');
     await click('world');
     await page.locator('[data-hour="22"]').click();
+    const chart = join(output, '290-textures.glb');
+    if (existsSync(chart)) {
+        await page.locator('#file').setInputFiles(chart);
+        await wait(
+            () =>
+                document.querySelector('#toast').textContent.includes('Model imported') &&
+                document.querySelector('#loading').hidden
+        );
+        await play();
+        await click('undo');
+        await click('assetsTab');
+        console.log('Imported and skated the 290-texture GLB in WebView2');
+    }
     const glb = join(output, 'Painted slab.glb');
     if (existsSync(glb)) {
         await page.locator('#file').setInputFiles(glb);

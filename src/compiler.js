@@ -203,8 +203,7 @@ export function compile(doc, entries, kit, { preview = false, cached = null } = 
                 ' collision faces. Studio allows 2,000,000. Disable collision on decoration or add a simpler collision-only mesh.'
         );
     if (rails.length > 25000) throw Error('Hesh allows 25,000 grind segments.');
-    if (batches.size > 64)
-        throw Error('Hesh uses up to 64 texture pairs per map. Reuse a material or atlas your imports.');
+    // KRM2 stores a 32-bit slot for each nonempty draw, one or more triangles per slot.
     const header = 4 + 3 * batches.size,
         io = header + 16 * nv;
     const mesh = cached?.mesh ?? new Uint8Array(4 * (io + ni));

@@ -51,6 +51,26 @@ export class Camera {
         this.target.add(v);
         this.update();
     }
+    turn(dx, dy) {
+        const yaw = Math.atan2(this.forward.y, this.forward.x) - dx * 0.0028;
+        const pitch = clamp(Math.asin(clamp(this.forward.z, -1, 1)) - dy * 0.0028, -1.565, 1.565);
+        const horizontal = Math.cos(pitch);
+        this.target = this.eye
+            .clone()
+            .addScaledVector(
+                new V(horizontal * Math.cos(yaw), horizontal * Math.sin(yaw), Math.sin(pitch)),
+                this.distance
+            );
+        this.update();
+    }
+    fly(forward, right, vertical, metres) {
+        const direction = this.forward
+            .clone()
+            .scale(forward)
+            .addScaledVector(this.right, right)
+            .addScaledVector(z, vertical);
+        this.move(direction.normalize().scale(metres));
+    }
     orbit(dx, dy) {
         const d = this.eye.clone().sub(this.target);
         const yaw = Math.atan2(d.y, d.x) - (dx * 2 * Math.PI) / this.height;

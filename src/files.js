@@ -149,6 +149,8 @@ export async function exportMap(build, card) {
     files['art/studio_probes.webp'] = files['art/studio_light.webp'] = await webp(canvas);
     files['art/ui_map_studio.webp'] = await radar(build);
     files['art/ui_card_studio.webp'] = new Uint8Array(await card.arrayBuffer());
+    // One GLB image may be used by many colour/normal pairs and render passes.
+    const images = new Map();
     for (const { color, normal } of materials) {
         const pair = [];
         for (const data of [color, normal]) {
@@ -156,9 +158,12 @@ export async function exportMap(build, card) {
                 pair.push(data || null);
                 continue;
             }
-            const key = 'studio_' + crypto.randomUUID();
-            files['art/' + key + '.webp'] = new Uint8Array(await data.arrayBuffer());
-            pair.push(key);
+            if (!images.has(data)) {
+                const key = 'studio_' + crypto.randomUUID();
+                files['art/' + key + '.webp'] = new Uint8Array(await data.arrayBuffer());
+                images.set(data, key);
+            }
+            pair.push(images.get(data));
         }
         table.push(pair);
     }
@@ -173,7 +178,7 @@ export async function exportMap(build, card) {
         )
     );
     files['INSTALL.txt'] = strToU8(
-        'This ZIP contains compiled level data. Use a matching Hesh Studio runtime for maps above 150,000 collision faces and GLB transparency. The legacy 0.2 browser kit only supports smaller maps without the new material modes. Extract into site/game and open /game/studio.html on its server. For desktop play, share your .hesh project and press P in Studio 0.5 or later.'
+        'This ZIP contains compiled level data. Use a matching Hesh Studio runtime. The legacy 0.2 browser kit supports at most 64 texture pairs and 150,000 collision faces and lacks GLB transparency. Extract into site/game and open /game/studio.html on its server. For desktop play, share your .hesh project and press P in Studio 0.5.1 or later.'
     );
     return download(metadata.name + ' - Hesh map.zip', zipSync(files, { level: 0 }));
 }
