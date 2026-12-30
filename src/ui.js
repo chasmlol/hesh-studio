@@ -209,7 +209,8 @@ export function mount() {
         ]
             .map(([a, b]) => '<dt>' + a + '</dt><dd>' + b + '</dd>')
             .join('')}</dl>
-        <p>For a custom rail, press G and click the two ends of the top surface. Use the Inspector to change it to a ledge or coping. Place a start with X, then rotate it toward the line.</p>
+        <p>Expand a GLB in Scene or pick a mesh in the viewport. Edit its collision, material transparency and grind lines in Inspector. Shift-click meshes to switch collision on or off together.</p>
+        <p>Ollie onto a rail or ledge to grind automatically. A selected mesh shows detected lines in mint. For a custom path, turn its grind lines off, press G and click both ends of the top surface.</p>
         <p>Studio autosaves locally on this device. Export a project file to back up your work or send it to another mapper.</p>`
         );
 }

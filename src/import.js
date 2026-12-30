@@ -208,6 +208,7 @@ function glbData(bytes) {
         }
         return {
             count,
+            size,
             at: (j, k = 0) => {
                 if (!Number.isInteger(j) || j < 0 || j >= count) bad('Invalid model index.');
                 return patch.get(j)?.[k] ?? get(j, k);
@@ -258,6 +259,8 @@ async function glb(bytes) {
     const textures = new Map(),
         parts = [],
         visited = new Set();
+    const nodes = [],
+        occurrences = new Map();
     let verts = 0,
         indices = 0;
     function texture(info) {
@@ -292,10 +295,22 @@ async function glb(bytes) {
         const count = idx?.count ?? pos.count;
         if ((indices += count) > 6e6 || count % 3 || (verts += pos.count) > 2e6)
             bad('Split this model into smaller meshes.');
-        const p = [],
-            n = [],
-            u = [],
-            c = [],
+        const factor = pbr.baseColorFactor ?? [1, 1, 1, 1];
+        const mode = material.alphaMode ?? 'OPAQUE';
+        // Keep alpha even on OPAQUE imports so the mapper can opt into
+        // a cutout or blend for incorrectly tagged Blender materials.
+        const alpha = factor[3] !== 1 || color?.size === 4 ? new Uint8Array(pos.count) : null;
+        if (
+            !['OPAQUE', 'BLEND', 'MASK'].includes(mode) ||
+            factor.length !== 4 ||
+            !Number.isFinite(factor[3]) ||
+            !Number.isFinite(material.alphaCutoff ?? 0.5)
+        )
+            bad('Invalid GLB material.');
+        const p = new Float32Array(pos.count * 3),
+            n = norm ? new Float32Array(pos.count * 3) : null,
+            u = tex ? new Float32Array(pos.count * 2) : null,
+            c = color ? new Float32Array(pos.count * 3) : null,
             tri = new Uint32Array(count);
         for (let j = 0; j < count; j++) {
             const k = idx ? idx.at(j) : j;
@@ -304,17 +319,20 @@ async function glb(bytes) {
         }
         for (let i = 0; i < pos.count; i++) {
             for (let j = 0; j < 3; j++) {
-                p.push(pos.at(i, j));
-                if (norm) n.push(norm.at(i, j));
-                if (color) c.push(color.at(i, j));
+                p[3 * i + j] = pos.at(i, j);
+                if (norm) n[3 * i + j] = norm.at(i, j);
+                if (color) c[3 * i + j] = color.at(i, j);
+            }
+            if (alpha) {
+                const opacity = factor[3] * (color?.size === 4 ? color.at(i, 3) : 1);
+                if (!Number.isFinite(opacity)) bad('Invalid vertex alpha.');
+                alpha[i] = Math.round(Math.max(0, Math.min(1, opacity)) * 255);
             }
             if (tex) {
                 const x = sx * tex.at(i),
                     y = sy * tex.at(i, 1);
-                u.push(
-                    dx + x * Math.cos(angle) - y * Math.sin(angle),
-                    dy + x * Math.sin(angle) + y * Math.cos(angle)
-                );
+                u[i * 2] = dx + x * Math.cos(angle) - y * Math.sin(angle);
+                u[i * 2 + 1] = dy + x * Math.sin(angle) + y * Math.cos(angle);
             }
         }
         const tint = (pbr.baseColorFactor || [1, 1, 1, 1]).slice(0, 3);
@@ -322,12 +340,14 @@ async function glb(bytes) {
         ensureFinite(tint);
         parts.push(
             makePart(matrix, p, norm ? n : null, u, c, tri, {
-                kind: material.alphaMode === 'MASK' ? 34 : 48,
+                kind: mode === 'MASK' ? 61 : mode === 'BLEND' ? 62 : 48,
+                cutoff: Math.round(Math.min(1, Math.max(0, material.alphaCutoff ?? 0.5)) * 255),
                 tint: new Color(...tint),
                 color: await texture(pbr.baseColorTexture),
                 normal: await texture(material.normalTexture),
             })
         );
+        if (alpha) parts.at(-1).alpha = alpha;
     }
     async function visit(id, parent) {
         if (visited.has(id)) bad('Invalid glTF scene hierarchy.');
@@ -347,22 +367,67 @@ async function glb(bytes) {
                 for (const [key, size, data] of attrs)
                     tr[key] = Array.from({ length: size }, (_, j) => data.at(i, j));
                 const world = attrs.length ? product(matrix, localMatrix(tr)) : matrix;
-                for (const def of doc.meshes[node.mesh].primitives) await primitive(def, world);
+                const mesh = doc.meshes[node.mesh];
+                const name = String(node.name || mesh.name || 'Mesh ' + (node.mesh + 1)).slice(0, 125);
+                const occurrence = (occurrences.get(name) ?? 0) + 1;
+                occurrences.set(name, occurrence);
+                const first = parts.length;
+                for (const def of mesh.primitives) await primitive(def, world);
+                if (parts.length > first)
+                    nodes.push({
+                        id: occurrence + '/' + name,
+                        name: name + (occurrence > 1 ? ' (' + occurrence + ')' : ''),
+                        parts: parts.slice(first),
+                    });
+                if (nodes.length > 20000) bad('Too many mesh instances.');
             }
         }
         for (const child of node.children || []) await visit(child, matrix);
     }
     for (const id of doc.scenes?.[doc.scene ?? 0]?.nodes || []) await visit(id, up);
-    return parts;
+    return { parts, nodes };
 }
 export async function importModel(file) {
     if (file.size > 256 * 1024 ** 2) bad('Keep each import under 256 MB.');
     const result = empty();
-    result.parts = /\.obj$/i.test(file.name) ? obj(await file.text()) : await glb(await file.arrayBuffer());
+    if (/\.obj$/i.test(file.name)) result.parts = obj(await file.text());
+    else Object.assign(result, await glb(await file.arrayBuffer()));
     if (!result.parts.length) bad('No static mesh found in this file.');
     const box = new Bounds();
     for (const { g } of result.parts) box.union(bounds(g));
     const center = box.center();
     for (const { g } of result.parts) translate(g, [-center.x, -center.y, -box.min.z]);
+    // Keep the shared, centred file mesh for asset previews. Each scene
+    // node owns only a local position stream. Textures, indices and other
+    // attributes remain shared between the preview and every placed copy.
+    if (result.nodes) {
+        result.meshes = new Map();
+        for (const node of result.nodes) {
+            const box = new Bounds();
+            for (const { g } of node.parts) box.union(bounds(g));
+            const pivot = box.center();
+            pivot.z = box.min.z;
+            const model = empty();
+            model.name = node.name;
+            model.origin = pivot.toArray();
+            for (const part of node.parts) {
+                const { position, normal, uv, color } = part.g.attributes;
+                const g = geometry(
+                    position.array.slice(),
+                    normal.array,
+                    uv?.array,
+                    color?.array,
+                    part.g.index?.array
+                );
+                translate(
+                    g,
+                    model.origin.map((x) => -x)
+                );
+                model.parts.push({ ...part, g });
+            }
+            result.meshes.set(node.id, model);
+        }
+        delete result.nodes;
+    }
     return result;
 }

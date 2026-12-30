@@ -2,6 +2,7 @@ import { $, esc, option, icon, clock, round, clamp, button } from './ui.js';
 import { defaults, games, surfaces, important } from './kit.js';
 import { imports, skyDefaults } from './project.js';
 import { lighting } from './compiler.js';
+import { ownerOf, lockedObject } from './groups.js';
 import { Color } from './math.js';
 
 const presets = [
@@ -134,9 +135,10 @@ export function inspector(app) {
     }
     const multi = selected.length > 1,
         ground = o.type === 'ground',
-        locked = selected.some((o) => o.locked);
+        parent = ownerOf(app.doc, o),
+        locked = selected.some((i) => lockedObject(app.doc, i));
     const d = app.kit.defs.get(o.type);
-    const title = multi ? selected.length + ' objects' : d?.name || 'Imported model';
+    const title = multi ? selected.length + ' objects' : parent ? 'GLB mesh' : d?.name || 'Imported model';
     const actions =
         button('frame', 'Focus', 'Frame selection') +
         (!ground ? button('lock', locked ? 'Lock' : 'LockOpen', locked ? 'Unlock' : 'Lock') : '');
@@ -156,9 +158,44 @@ export function inspector(app) {
         $('duplicate').onclick = () => app.duplicate();
         $('delete').onclick = () => app.remove();
     }
-    if (multi) return;
+    if (multi) {
+        if (selected.every((i) => i.mesh)) {
+            root.insertAdjacentHTML(
+                'beforeend',
+                section(
+                    heading('BoxSelect', 'Skating') +
+                        check(
+                            'bulkSolid',
+                            'Collision & grinds',
+                            selected.every((i) => i.solid)
+                        )
+                )
+            );
+            const toggle = $('bulkSolid');
+            toggle.indeterminate = selected.some((i) => i.solid) && !toggle.checked;
+            toggle.disabled = locked;
+            toggle.onchange = () =>
+                app.edit(() => {
+                    for (const i of selected) {
+                        i.solid = toggle.checked;
+                        if (!i.solid) i.collisionOnly = false;
+                    }
+                });
+        }
+        return;
+    }
     $('rename').onchange = (e) => app.edit(() => (o.name = e.target.value.trim() || o.name));
     const more = (html) => root.insertAdjacentHTML('beforeend', section(html));
+    if (parent) {
+        more(
+            '<small>Local to the imported file</small><button class="mutedButton" id="fileParent">' +
+                icon('ChevronLeft') +
+                esc(parent.name) +
+                '</button>'
+        );
+        $('fileParent').onclick = () => app.select([parent.key]);
+        if (parent.locked) $('lock').disabled = true;
+    }
     if (!ground) {
         more(
             heading('Move3d', 'Transform', button('resetTr', 'RotateCcw', 'Reset rotation and scale')) +
@@ -194,7 +231,7 @@ export function inspector(app) {
                 );
             };
     }
-    if (o.type.startsWith('import_')) {
+    if (!parent && o.type.startsWith('import_')) {
         const file = app.doc.files.find((f) => f.id === o.type);
         more(
             heading('Import', 'Source model') +
@@ -204,6 +241,19 @@ export function inspector(app) {
                 icon('Import') +
                 ' Update all copies…</button><small>Choose a new GLB or OBJ. Copies keep their transforms and collision settings.</small>'
         );
+        if (o.children) {
+            more(
+                '<button class="mutedButton" id="fileMeshes">' +
+                    icon('Box') +
+                    ' Show ' +
+                    o.children.length +
+                    ' meshes in Scene</button>'
+            );
+            $('fileMeshes').onclick = () => {
+                app.browser.collapsed.delete(o.key);
+                app.browser.tab(false);
+            };
+        }
         $('replaceModel').onclick = () => app.replaceModel(o.type);
     }
     const params = (d?.params || [])
@@ -270,9 +320,22 @@ export function inspector(app) {
                         .join('') +
                     '</select><label>Tint<input type="color" id="tint" value="' +
                     o.tint +
-                    '"></label>'
+                    '"></label>' +
+                    (parent && !o.material && !parent.material
+                        ? '<label for="alphaMode">Transparency</label><select id="alphaMode">' +
+                          [
+                              ['source', 'From GLB'],
+                              ['mask', 'Alpha cutout'],
+                              ['blend', 'Alpha blend'],
+                              ['opaque', 'Opaque'],
+                          ]
+                              .map(([k, v]) => option(k, v, k === (o.alphaMode ?? 'source')))
+                              .join('') +
+                          '</select>'
+                        : '')
             );
-        const model = app.entries.find((e) => e.o === o)?.model;
+        const entry = app.entries.find((e) => e.o === o);
+        const model = entry?.model;
         more(
             heading('BoxSelect', 'Skating') +
                 check('solid', 'Collision & grinds', o.solid) +
@@ -287,9 +350,35 @@ export function inspector(app) {
                     ? check('meshCollision', 'Use visible mesh for collision', !!o.meshCollision)
                     : '') +
                 (model?.edges.length ? '<small>' + model.edges.length + ' grind segments</small>' : '') +
-                (o.type.startsWith('import_')
-                    ? '<small>Collision follows the triangles. Use G to draw grind lines along the tops of rails and ledges.</small>'
-                    : '')
+                (parent
+                    ? '<label for="meshGrinds">Grind lines</label><select id="meshGrinds">' +
+                      [
+                          ['auto', 'Automatic'],
+                          ['rail', 'Rail along centre'],
+                          ['ledge', 'Ledge edges'],
+                          ['coping', 'Coping along centre'],
+                          ['off', 'Off'],
+                      ]
+                          .map(([value, label]) => option(value, label, value === (o.grinds ?? 'auto')))
+                          .join('') +
+                      '</select><small>' +
+                      model.parts
+                          .reduce(
+                              (n, { g }) =>
+                                  n + (g.index?.array.length ?? g.attributes.position.array.length / 3) / 3,
+                              0
+                          )
+                          .toLocaleString('en-US') +
+                      ' triangles · ' +
+                      (o.solid && parent.solid
+                          ? entry.edges.length + ' grind segments'
+                          : 'Collision off' + (!parent.solid ? ' on parent' : '')) +
+                      '</small><small>Ollie onto a mint line to grind. For a custom path, switch lines off and press G to draw.</small>'
+                    : o.children
+                      ? '<small>These settings apply to the whole file. Select a mesh in Scene to edit individual surfaces and grind lines.</small>'
+                      : o.type.startsWith('import_')
+                        ? '<small>Use G to draw grind lines along the tops of rails and ledges.</small>'
+                        : '')
         );
     }
     for (const input of root.querySelectorAll('[data-number]'))
@@ -310,6 +399,8 @@ export function inspector(app) {
         ['letters', 'text', String],
         ['surface', 'surface', Number],
         ['kind', 'kind', Number],
+        ['meshGrinds', 'grinds', String],
+        ['alphaMode', 'alphaMode', String],
     ]) {
         if ($(id)) $(id).onchange = (e) => app.edit(() => (o[key] = convert(e.target.value)));
     }
@@ -328,13 +419,17 @@ export function inspector(app) {
                 if (!o.solid) o.collisionOnly = false;
             });
     if (locked && !ground)
-        for (const el of root.querySelectorAll('input,select,button:not(#frame,#lock)')) el.disabled = true;
+        for (const el of root.querySelectorAll(
+            'input,select,button:not(#frame,#lock,#fileParent,#fileMeshes)'
+        ))
+            el.disabled = true;
 }
 
 export class Browser {
     constructor(app) {
         this.app = app;
         this.thumbs = new Map();
+        this.collapsed = new Set();
         this.favorites = new Set();
         try {
             this.favorites = new Set(JSON.parse(localStorage.getItem('hesh.stars') || '[]'));
@@ -396,12 +491,13 @@ export class Browser {
         }
         this.busy = false;
     }
-    render(preserve = false) {
+    render(preserve = false, reveal) {
         const root = $('library'),
             scroll = root.scrollTop;
         const q = $('search').value.trim().toLowerCase(),
             group = $('group').value;
         root.classList.toggle('cards', this.library);
+        root.onscroll = null;
         root.replaceChildren();
         this.observer.disconnect();
         this.queue = [];
@@ -439,21 +535,95 @@ export class Browser {
                 else this.observer.observe(img);
             }
         } else {
-            for (const o of this.app.doc.items.slice().reverse()) {
-                if (!o.name.toLowerCase().includes(q)) continue;
+            const isOpen = (o) => !!o.children && (!!q || !this.collapsed.has(o.key));
+            const row = (o, parent) => {
                 const el = document.createElement('div');
+                const folder = !!o.children;
+                const open = isOpen(o);
                 el.className =
-                    'sceneRow' + (this.app.keys.has(o.key) ? ' active' : '') + (o.hidden ? ' off' : '');
-                el.innerHTML = `<button class="item">${icon({ start: 'Flag', light: 'Lightbulb', edge: 'Route', ground: 'Grid3x3' }[o.type] || 'Box')}<span>${esc(o.name)}</span></button>
-                <button class="icon lock" title="Lock or unlock">${icon(o.locked ? 'Lock' : 'LockOpen')}</button>
-                <button class="icon eye" title="Show or hide in play">${icon(o.hidden ? 'EyeOff' : 'Eye')}</button>`;
-                el.firstElementChild.onclick = (e) => this.app.pick(o, e.shiftKey || e.ctrlKey);
-                el.firstElementChild.ondblclick = () => this.app.view.focus();
-                el.querySelector('.lock').disabled = o.type === 'ground';
+                    'sceneRow' +
+                    (parent ? ' meshRow' : '') +
+                    (this.app.keys.has(o.key) ? ' active' : '') +
+                    (o.hidden || parent?.hidden ? ' off' : '');
+                el.dataset.key = o.key;
+                const image =
+                    { start: 'Flag', light: 'Lightbulb', edge: 'Route', ground: 'Grid3x3' }[o.type] || 'Box';
+                el.innerHTML =
+                    (folder
+                        ? '<button class="icon expand" aria-label="Toggle meshes" aria-expanded="' +
+                          open +
+                          '">' +
+                          icon(open ? 'ChevronDown' : 'ChevronRight') +
+                          '</button>'
+                        : '') +
+                    '<button class="item">' +
+                    icon(image) +
+                    '<span>' +
+                    esc(o.name) +
+                    '</span>' +
+                    (folder ? '<small>' + o.children.length + '</small>' : '') +
+                    '</button>' +
+                    '<button class="icon lock" title="Lock or unlock">' +
+                    icon(o.locked || parent?.locked ? 'Lock' : 'LockOpen') +
+                    '</button>' +
+                    '<button class="icon eye" title="Show or hide">' +
+                    icon(o.hidden || parent?.hidden ? 'EyeOff' : 'Eye') +
+                    '</button>';
+                const item = el.querySelector('.item');
+                item.title = o.name;
+                item.onclick = (e) => this.app.pick(o, e.shiftKey || e.ctrlKey || e.metaKey);
+                item.ondblclick = () => this.app.view.focus();
+                if (folder) {
+                    el.querySelector('.expand').disabled = !!q;
+                    el.querySelector('.expand').onclick = () => {
+                        if (open) this.collapsed.add(o.key);
+                        else this.collapsed.delete(o.key);
+                        this.render(true);
+                    };
+                }
+                el.querySelector('.lock').disabled = o.type === 'ground' || !!parent?.locked;
                 el.querySelector('.lock').onclick = () => this.app.edit(() => (o.locked = !o.locked));
+                el.querySelector('.eye').disabled = !!parent?.hidden;
                 el.querySelector('.eye').onclick = () => this.app.edit(() => (o.hidden = !o.hidden));
-                root.append(el);
+                return el;
+            };
+            const rows = [];
+            const matches = (o) => o.name.toLowerCase().includes(q);
+            for (const o of this.app.doc.items.slice().reverse()) {
+                const all = matches(o);
+                if (!all && !o.children?.some(matches)) continue;
+                rows.push([o]);
+                if (isOpen(o))
+                    for (const child of o.children) if (all || matches(child)) rows.push([child, o]);
             }
+            // Rebuilding thousands of buttons on every selection makes big
+            // Blender scenes sluggish. Keep a small window around the scroll position.
+            if (rows.length > 200) {
+                const list = document.createElement('div'),
+                    height = 38;
+                list.style.height = rows.length * height + 'px';
+                root.append(list);
+                const index = reveal ? rows.findIndex(([o]) => o.key === reveal) : -1;
+                root.scrollTop = preserve ? scroll : 0;
+                if (
+                    index >= 0 &&
+                    (index * height < root.scrollTop ||
+                        (index + 1) * height > root.scrollTop + root.clientHeight)
+                )
+                    root.scrollTop = index * height - root.clientHeight / 2;
+                let previous = -1;
+                root.onscroll = () => {
+                    const first = Math.max(0, Math.floor(root.scrollTop / height / 16) * 16 - 16);
+                    if (previous === first) return;
+                    previous = first;
+                    list.style.paddingTop = first * height + 'px';
+                    const count = Math.max(80, Math.ceil(root.clientHeight / height) + 48);
+                    list.replaceChildren(...rows.slice(first, first + count).map((args) => row(...args)));
+                };
+                root.onscroll();
+                return;
+            }
+            root.append(...rows.map((args) => row(...args)));
         }
         if (!root.children.length)
             root.innerHTML =

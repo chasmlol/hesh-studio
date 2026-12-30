@@ -865,6 +865,7 @@ input[type='range']::-webkit-slider-thumb {
     color: #ff967c;
 }
 .sceneRow {
+    height: 36px;
     display: flex;
     align-items: center;
     border-radius: 5px;
@@ -884,7 +885,21 @@ input[type='range']::-webkit-slider-thumb {
 .sceneRow svg {
     width: 14px;
 }
+.sceneRow.meshRow {
+    margin-left: 15px;
+    padding-left: 10px;
+    border-left: 1px solid #414248;
+    border-radius: 0 5px 5px 0;
+}
+.sceneRow.meshRow .item svg {
+    color: #a4acbb;
+}
+.sceneRow .item small {
+    margin-left: auto;
+}
 .sceneRow .item {
+    min-width: 0;
+    white-space: nowrap;
     text-align: left;
     flex: 1;
     justify-content: flex-start;

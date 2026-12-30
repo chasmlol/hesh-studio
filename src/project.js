@@ -2,6 +2,7 @@ import { addClip, capture, validateClip } from './capture.js';
 
 import { defaults, games, rad, terrain, transform, V } from './kit.js';
 import { loadLevel } from './levels.js';
+import { groupEntries } from './groups.js';
 import { importModel } from './import.js';
 
 export const skyDefaults = { hour: 16.5, azimuth: 261, sun: 1, ambient: 1, fog: 22 };
@@ -126,6 +127,11 @@ export function assemble(doc, kit) {
     for (const o of doc.items) {
         if (o.type === 'ground') continue;
         const model = modelOf(kit, o);
+        if (model.meshes) {
+            groupEntries(o, model, entries);
+            continue;
+        }
+        if (o.children) throw Error('Only a GLB can have mesh children.');
         entries.push({ o, model });
         if (o.hidden || !model.cuts.length || Math.abs(o.p[2]) > 0.001) continue;
         const matrix = transform(o);
@@ -209,35 +215,55 @@ export function validate(doc, kit) {
     }
     for (const [i, key] of environmentKeys.entries()) assert(num(doc.env?.[key], 0, [24, 360, 3, 3, 100][i]));
     assert(doc.items.filter((o) => o.type === 'ground').length <= 1);
-    for (const o of doc.items) {
-        const d = o.clip ? validateClip(o.clip) : kit.defs.get(o.type);
-        if (o.clip) assert(typeof o.clip.id === 'string' && o.clip.group === 'Captured');
-        if (o.type.startsWith('clip_') || o.clip) assert(o.clip && d.id === o.type);
-        if (o.capture) assert(o.type === 'cube' && doc.base);
-        assert((d || files.has(o.type)) && str(o.key) && !keys.has(o.key) && o.key !== 'base' && str(o.name));
-        keys.add(o.key);
-        assert(triple(o.p, -1999, 1999) && triple(o.r, -36000, 36000) && triple(o.s, 0.01, 500));
-        assert(Number.isInteger(o.surface) && num(o.surface, -1, 9) && /^#[a-f0-9]{6}$/i.test(o.tint));
-        assert(!o.material || Object.hasOwn(kit.materials, o.material));
-        assert(!o.text || str(o.text));
-        assert(
-            Array.isArray(o.values) &&
-                o.values.length === (d?.params?.length || 0) &&
-                o.values.every(Number.isFinite)
-        );
-        if (o.collisionOnly)
-            assert(o.solid && (o.type.startsWith('import_') || ['cube', 'cylinder'].includes(o.type)));
-        if (o.type === 'ground')
+    let total = 0;
+    for (const root of doc.items) {
+        if (root.children !== undefined)
+            assert(files.has(root.type) && Array.isArray(root.children) && root.children.length <= 20000);
+        assert(root.mesh === undefined);
+        for (const o of [root, ...(root.children || [])]) {
+            assert(++total <= 30000);
+            if (o !== root)
+                assert(
+                    ['source', 'blend', 'opaque', 'mask'].includes(o.alphaMode ?? 'source') &&
+                        o.type === root.type &&
+                        str(o.mesh) &&
+                        !!o.mesh &&
+                        o.children === undefined &&
+                        !o.clip &&
+                        !o.capture &&
+                        ['auto', 'off', 'rail', 'ledge', 'coping'].includes(o.grinds ?? 'auto')
+                );
+            const d = o.clip ? validateClip(o.clip) : kit.defs.get(o.type);
+            if (o.clip) assert(typeof o.clip.id === 'string' && o.clip.group === 'Captured');
+            if (o.type.startsWith('clip_') || o.clip) assert(o.clip && d.id === o.type);
+            if (o.capture) assert(o.type === 'cube' && doc.base);
             assert(
-                num(o.width, 2, 2000) &&
-                    num(o.depth, 2, 2000) &&
-                    o.p.every((x) => !x) &&
-                    o.s.every((x) => x === 1) &&
-                    o.r.every((x) => !x)
+                (d || files.has(o.type)) && str(o.key) && !keys.has(o.key) && o.key !== 'base' && str(o.name)
             );
-        if (o.type === 'edge')
-            assert(num(o.length, 0.05, 500) && num(o.radius, 0.002, 0.25) && [0, 1, 2].includes(o.kind));
-        if (o.type === 'light') assert(num(o.radius, 0.1, 200) && num(o.power, 0, 5000));
+            keys.add(o.key);
+            assert(triple(o.p, -1999, 1999) && triple(o.r, -36000, 36000) && triple(o.s, 0.01, 500));
+            assert(Number.isInteger(o.surface) && num(o.surface, -1, 9) && /^#[a-f0-9]{6}$/i.test(o.tint));
+            assert(!o.material || Object.hasOwn(kit.materials, o.material));
+            assert(!o.text || str(o.text));
+            assert(
+                Array.isArray(o.values) &&
+                    o.values.length === (d?.params?.length || 0) &&
+                    o.values.every(Number.isFinite)
+            );
+            if (o.collisionOnly)
+                assert(o.solid && (o.type.startsWith('import_') || ['cube', 'cylinder'].includes(o.type)));
+            if (o.type === 'ground')
+                assert(
+                    num(o.width, 2, 2000) &&
+                        num(o.depth, 2, 2000) &&
+                        o.p.every((x) => !x) &&
+                        o.s.every((x) => x === 1) &&
+                        o.r.every((x) => !x)
+                );
+            if (o.type === 'edge')
+                assert(num(o.length, 0.05, 500) && num(o.radius, 0.002, 0.25) && [0, 1, 2].includes(o.kind));
+            if (o.type === 'light') assert(num(o.radius, 0.1, 200) && num(o.power, 0, 5000));
+        }
     }
     return doc;
 }

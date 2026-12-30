@@ -1,4 +1,5 @@
 import { V, axis, rad, clamp, transform, inverse, angles, product } from './math.js';
+import { worldMatrix } from './groups.js';
 import { defaults, terrain } from './kit.js';
 import { compile, lighting, patchObject, lampPositions } from './compiler.js';
 import { modelOf, loadSource } from './project.js';
@@ -46,7 +47,7 @@ export class Viewport {
     // Coalesce input changes and serialize texture uploads. Only publish
     // matching scene/vertex ranges, never an older asynchronous result.
     show(entries, env) {
-        this.entries = entries.filter((e) => !e.o.hidden);
+        this.entries = entries.filter((e) => !e.o.hidden && !e.parent?.hidden);
         this.releaseShapes();
         this.patch = false;
         this.env = env;
@@ -92,7 +93,10 @@ export class Viewport {
             this.lightDirty = false;
         }
         if (this.patch) {
-            for (const { o } of this.selected) patchObject(this.build, o, this.engine.patch);
+            const moving = new Set(this.selected.map((e) => e.o));
+            for (const { o, parent } of this.entries)
+                if (moving.has(o) || moving.has(parent))
+                    patchObject(this.build, o, this.engine.patch, parent);
             if (this.selected.some(({ model }) => model.lights.length))
                 this.engine.lamps(lampPositions(this.entries));
             this.patch = false;
@@ -121,7 +125,9 @@ export class Viewport {
     }
     select(keys) {
         this.picked = this.entries.filter(({ o }) => keys.has(o.key));
-        this.selected = this.picked.filter(({ o }) => !o.locked && o.type !== 'ground');
+        this.selected = this.picked.filter(
+            ({ o, parent }) => !o.locked && !parent?.locked && o.type !== 'ground'
+        );
         this.hover = undefined;
         this.canvas.style.cursor = '';
         this.redraw(false);
@@ -166,11 +172,11 @@ export class Viewport {
             d = cam.ray(x, y);
         let nearest = Infinity,
             picked;
-        for (const { o, model } of this.entries) {
+        for (const { o, model, parent } of this.entries) {
             if (!model.parts.length) continue;
             const helper = o.type === 'start' || o.type === 'light' || o.type === 'edge' || o.capture;
             if (helper && placement) continue;
-            const local = inverse(transform(o)),
+            const local = inverse(worldMatrix(o, parent)),
                 origin = cam.eye.clone().apply(local),
                 ray = d.clone().apply(local, 0);
             const box = localBounds(model);
@@ -266,9 +272,10 @@ export class Viewport {
         }
         const amount = i === 3 ? (dx - dy) / 90 : along;
         const factor = Math.max(0.01, snap(1 + amount, this.snap ? 0.1 : 0));
-        this.selected.forEach(({ o }, j) => {
+        this.selected.forEach(({ o, parent }, j) => {
             const initial = originals[j],
                 pos = new V(...initial.p);
+            if (parent) pos.apply(transform(parent));
             if (mode === 'translate') {
                 const delta = motion
                     .toArray()
@@ -280,7 +287,9 @@ export class Viewport {
                 pos.add(new V(...delta));
             } else if (mode === 'rotate') {
                 pos.sub(pivot).apply(rot).add(pivot);
-                o.r = angles(product(rot, transform({ r: initial.r })));
+                const basis = transform({ r: parent?.r });
+                const localRotation = parent ? product(inverse(basis), product(rot, basis)) : rot;
+                o.r = angles(product(localRotation, transform({ r: initial.r })));
             } else if (mode === 'scale') {
                 o.s = initial.s.map((z, k) => clamp(z * (i === 3 || k === i ? factor : 1), 0.01, 500));
                 if (originals.length > 1) {
@@ -290,6 +299,7 @@ export class Viewport {
                     pos.add(pivot);
                 }
             }
+            if (parent) pos.apply(inverse(transform(parent)));
             o.p = pos.toArray().map((z) => clamp(z, -1999, 1999));
         });
         this.patch = true;

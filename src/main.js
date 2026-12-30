@@ -6,7 +6,8 @@ import { defaults, loadKit, games, rad } from './kit.js';
 import { read } from './levels.js';
 import { importModel } from './import.js';
 import { project, assemble, prepare, validate, loadSource } from './project.js';
-import { budget, compile } from './compiler.js';
+import { sceneObjects, ownerOf, lockedObject, setChildren } from './groups.js';
+import { budget, compile, collisionLimit } from './compiler.js';
 import { exportProject, exportMap, openProject, saveProject, restore, listProjects } from './files.js';
 import { Viewport } from './viewport.js';
 import { Browser, worldPanel, inspector, transformFields } from './panels.js';
@@ -172,27 +173,28 @@ class Studio {
     refresh(entries = assemble(this.doc, this.kit)) {
         this.entries = entries;
         this.view.show(entries, this.doc.env);
-        $('count').textContent = this.doc.items.length;
+        const count = sceneObjects(this.doc).length;
+        $('count').textContent = count;
         $('title').textContent = this.doc.title;
         document.title = this.doc.title + ' · Hesh Studio';
         const { faces, contacts, edges, vertices } = budget(entries);
         $('stats').textContent =
-            this.doc.items.length +
+            count +
             ' objects　' +
             Math.round(faces).toLocaleString('en-GB') +
             ' tris　' +
-            Math.round(contacts / 1500) +
+            Math.round((contacts * 100) / collisionLimit) +
             '% collision';
         $('stats').title =
             vertices.toLocaleString() +
             ' / 2 M vertices · ' +
             contacts.toLocaleString() +
-            ' / 150,000 collision faces · ' +
+            ' / 2,000,000 collision faces · ' +
             edges.toLocaleString() +
             ' / 25,000 grind segments';
         $('stats').classList.toggle(
             'warning',
-            contacts > 150000 || vertices > 2e6 || faces > 2e6 || edges > 25000
+            contacts > collisionLimit || vertices > 2e6 || faces > 2e6 || edges > 25000
         );
         this.select(
             this.selection().map((o) => o.key),
@@ -201,14 +203,23 @@ class Studio {
         this.buttons();
     }
     selection() {
-        return this.doc.items.filter((o) => this.keys.has(o.key));
+        return sceneObjects(this.doc).filter((o) => this.keys.has(o.key));
     }
     select(keys, world = false) {
         this.keys = new Set(keys);
+        for (const root of this.doc.items)
+            if (root.children && this.keys.has(root.key)) {
+                for (const child of root.children) this.keys.delete(child.key);
+            }
         this.world = world;
         this.view.select(this.keys);
         this.panel();
-        if (!this.browser.library) this.browser.render(true);
+        if (!this.browser.library) {
+            const child = this.selection().find((o) => o.mesh);
+            if (child) this.browser.collapsed.delete(ownerOf(this.doc, child)?.key);
+            this.browser.render(true, child?.key);
+            if (child) $('library').querySelector('.meshRow.active')?.scrollIntoView({ block: 'nearest' });
+        }
     }
     panel() {
         $('world').classList.toggle('active', this.world);
@@ -239,7 +250,10 @@ class Studio {
         if (o?.key === 'base') o = null;
         if (!o) return this.select([], true);
         const keys = multi ? new Set(this.keys) : new Set();
-        if (!keys.delete(o.key)) keys.add(o.key);
+        if (!keys.delete(o.key)) {
+            if (o.mesh) keys.delete(ownerOf(this.doc, o)?.key);
+            keys.add(o.key);
+        }
         if (this.keys.size !== 1 || !this.keys.has(o.key)) $('properties').scrollTop = 0;
         this.select(keys);
     }
@@ -335,21 +349,31 @@ class Studio {
         if (this.view.mode === 'select') this.mode('translate');
     }
     duplicate() {
-        const objects = this.selection().filter((o) => !o.locked && o.type !== 'ground');
-        if (!objects.length) return;
-        this.insert(
-            objects.map((o) => ({
+        const selected = this.selection().filter((o) => !lockedObject(this.doc, o) && o.type !== 'ground');
+        if (!selected.length) return;
+        const copies = selected.map((o) => {
+            const copy = {
                 ...clone(o),
                 key: identity(),
                 p: [o.p[0], o.p[1] + (this.view.snap || 0.5) * 2, o.p[2]],
-            }))
-        );
+            };
+            for (const child of copy.children || []) child.key = identity();
+            return [copy, ownerOf(this.doc, o)];
+        });
+        this.edit(() => {
+            for (const [copy, root] of copies) (root?.children ?? this.doc.items).push(copy);
+            this.keys = new Set(copies.map(([o]) => o.key));
+            this.world = false;
+        });
     }
     remove() {
-        const removed = this.selection().filter((o) => !o.locked && o.type !== 'ground');
+        const removed = this.selection().filter((o) => !lockedObject(this.doc, o) && o.type !== 'ground');
         if (!removed.length) return;
         this.edit(() => {
-            this.doc.items = this.doc.items.filter((o) => !removed.includes(o));
+            const deleted = new Set(removed);
+            this.doc.items = this.doc.items.filter((o) => !deleted.has(o));
+            for (const root of this.doc.items)
+                if (root.children) root.children = root.children.filter((o) => !deleted.has(o));
             if (removed.some((o) => o.key === this.doc.start))
                 this.doc.start = this.doc.items.find((o) => o.type === 'start')?.key;
             this.keys.clear();
@@ -413,7 +437,7 @@ class Studio {
         modal(
             'Import model',
             action('chooseModel', 'Import', 'Choose GLB or OBJ', 'Or drop files straight onto the viewport') +
-                '<p>In Blender, use File → Export → glTF 2.0 and select GLB. Use metres, +Y Up, UVs and embedded textures. Turn off animation and skinning.</p><p>Studio imports each file as one static object with mesh collision. OBJ imports geometry only. Use G to add grind lines.</p>'
+                '<p>In Blender, use File → Export → glTF 2.0 and select GLB. Use metres, +Y Up, UVs and embedded textures. Turn off animation and skinning.</p><p>GLB meshes appear under the file in Scene. Select a mesh to adjust collision or grinds. OBJ imports geometry only. Use G for a manual grind line.</p>'
         );
         $('chooseModel').onclick = () => this.choose(false);
     }
@@ -463,7 +487,10 @@ class Studio {
                 this.edit(() => {
                     Object.assign(source, { id, name });
                     for (const item of this.doc.items) {
-                        if (item.type === replacement) item.type = id;
+                        if (item.type === replacement) {
+                            item.type = id;
+                            setChildren(item, model, this.kit.loaded.get(replacement));
+                        }
                     }
                 });
                 this.browser.refresh();
@@ -479,7 +506,8 @@ class Studio {
             this.insert(models.map((m) => m.o));
             this.browser.refresh();
             this.view.focus();
-            toast('Model imported with mesh collision. Press G to draw a grind.');
+            if (models.some((m) => m.model.meshes)) this.browser.tab(false);
+            toast('Model imported. Select meshes in Scene to edit collision and grinds.');
         });
     }
     fileMenu() {
@@ -604,7 +632,7 @@ class Studio {
                     'Hesh level data, radar, cover image and imported textures.'
                 ) +
                 (desktop
-                    ? '<p>Send a <b>.hesh</b> file to another mapper. They can open it and press <b>P</b> to skate. The ZIP requires the separate Hesh Studio 0.2 browser kit.</p>'
+                    ? '<p>Send a <b>.hesh</b> file to another mapper. They can open it and press <b>P</b> to skate. The ZIP holds map data. The old 0.2 browser kit cannot load more than 150,000 collision faces or show the new GLB transparency.</p>'
                     : '<p>For a playable build, extract the map ZIP into <b>site/game</b> in the browser release. Start its launcher, then open <b>/game/studio.html</b> on that server.</p>')
         );
         $('download').onclick = () => this.backup();

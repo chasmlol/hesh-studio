@@ -19,18 +19,23 @@ Your preferences stay on this PC and are never baked into a map.
    to GLB.cmd on a PC with Blender installed. It exports visible geometry beside
    the original file. Use only trusted Blender files. Select a model and choose
    Update all copies in Inspector to load a revised export in the same places.
+   Expand the GLB in Scene or click a mesh in the viewport to edit it.
+   Shift-click several meshes to turn off collision on scenery. Set Transparency
+   to Alpha cutout for decals or Alpha blend for glass if the file says opaque.
 4. Press X and click a surface to place your start. Rotate its arrow with E.
-   Press G and pick both ends along a custom rail to make it grindable.
-5. Press P to skate. W pushes, A/D steer, Space pops, C grinds, F steps off,
-   Home restarts and Esc goes back to the same view in Studio.
+   Select a mesh to check its mint grind lines. Change Grind lines under
+   Skating, or choose Off and press G to draw a custom line between two points.
+5. Press P to skate. W pushes, A/D steer and Space pops. Ollie onto a rail
+   or ledge to grind automatically. F steps off, Home restarts and Esc returns.
 6. Ctrl S saves an editable .hesh copy including imported models. Open it
    by double-clicking or dropping it on Studio. Send that file to a mapper
    using the same version. Autosaves stay in the app, separate from any old
    browser saves. Use Ctrl S in the earlier editor to transfer those.
 
 The Blender conversion helper is under Help in the installation folder.
-The ZIP export is map data for the older 0.2 browser kit. To test a map
-in this app, open the .hesh file and press P.
+ZIP exports are compiled map data. The old browser kit lacks the new collision
+limit and transparency support. To skate a map, open its .hesh in Studio 0.5
+or newer and press P.
 
 Viewport controls
 Drag to orbit, right drag to pan, wheel to zoom, arrows to move, F to frame.

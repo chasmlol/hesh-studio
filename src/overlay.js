@@ -1,13 +1,14 @@
 // All screen-space controls live above Hesh's surface. Never bake a tool,
 // picker, proxy or spawn marker into a playable level or the exported cover.
 import { V, axis, transform, Bounds, clamp } from './math.js';
+import { worldMatrix } from './groups.js';
 import { bounds } from './geometry.js';
 
 const colors = ['#ff5757', '#75e673', '#5ba6ff'];
 export const localBounds = (model) =>
     (model.bounds ??= model.parts.reduce((b, p) => b.union(bounds(p.g)), new Bounds()));
-const corners = ({ o, model }) => {
-    const m = transform(o);
+const corners = ({ o, model, parent }) => {
+    const m = worldMatrix(o, parent);
     return localBounds(model)
         .corners()
         .map((v) => v.apply(m));
@@ -105,16 +106,16 @@ export class Overlay {
         for (let i = 0; i < 8; i++)
             for (const bit of [1, 2, 4]) if (!(i & bit)) this.line(p[i], p[i + bit], stroke, 1.45);
     }
-    marker({ o, model }) {
+    marker({ o, model, parent, effective }) {
         const { ctx: c, camera } = this;
-        const matrix = transform(o);
+        const matrix = worldMatrix(o, parent);
         const at = (x, y, z) => new V(x, y, z).apply(matrix);
         if (o.capture) {
             this.box({ o, model }, '#ffad50', '#ff98491c');
             return;
         }
-        if (o.collisionOnly) {
-            this.box({ o, model }, '#64dfff', '#52c8ff16');
+        if ((effective ?? o).collisionOnly) {
+            this.box({ o, model, parent }, '#64dfff', '#52c8ff16');
             for (const { g } of model.parts) {
                 const coords = g.attributes.position.array,
                     ix = g.index?.array,
@@ -202,14 +203,15 @@ export class Overlay {
         const pivot = new V(),
             c = this.ctx,
             cam = this.camera;
-        for (const { o } of selected) pivot.add(new V(...o.p));
+        for (const { o, parent } of selected) pivot.add(new V().fromArray(worldMatrix(o, parent), 9));
         pivot.scale(1 / selected.length);
         const a = cam.project(pivot);
         if (!a) return;
         const size = (a.depth * 80) / cam.focal;
-        const basis = transform({
-            r: mode === 'scale' && selected.length === 1 ? selected[0].o.r : [0, 0, 0],
-        });
+        const basis =
+            mode === 'scale' && selected.length === 1
+                ? worldMatrix(selected[0].o, selected[0].parent)
+                : transform();
         c.save();
         c.shadowBlur = 3;
         c.shadowColor = '#000b';
@@ -244,7 +246,7 @@ export class Overlay {
         }
         for (let i = 0; i < 3; i++) {
             const color = hover === i ? '#ffe66a' : colors[i],
-                direction = axis(i).apply(basis, 0);
+                direction = axis(i).apply(basis, 0).normalize();
             const handle = { i, pivot, direction, center: a };
             c.strokeStyle = color;
             c.fillStyle = color;
@@ -304,10 +306,25 @@ export class Overlay {
         if (view.grid.visible) this.grid();
         for (const entry of view.entries) {
             const { o } = entry;
-            if (o.capture || o.collisionOnly || ['start', 'light', 'edge'].includes(o.type))
+            if (
+                o.capture ||
+                (entry.effective ?? o).collisionOnly ||
+                ['start', 'light', 'edge'].includes(o.type)
+            )
                 this.marker(entry);
         }
-        for (const entry of view.picked) if (entry.o.type !== 'ground') this.box(entry, '#ff782c');
+        for (const entry of view.picked) {
+            if (entry.o.type !== 'ground') this.box(entry, '#ff782c');
+            if (entry.edges?.length && entry.effective.solid) {
+                const mat = worldMatrix(entry.o, entry.parent);
+                for (const line of entry.edges) {
+                    const a = new V().fromArray(line).apply(mat),
+                        b = new V().fromArray(line, 3).apply(mat);
+                    this.line(a, b, '#17302a', 5);
+                    this.line(a, b, '#82f7c6', 2.5);
+                }
+            }
+        }
         this.gizmo(view.selected, view.mode, view.hover);
     }
 }

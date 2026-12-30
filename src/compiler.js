@@ -1,6 +1,8 @@
+import { worldMatrix } from './groups.js';
 import { Color, product, normalMatrix } from './math.js';
 import { V, rad, transform } from './kit.js';
 
+export const collisionLimit = 2_000_000;
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const textureIds = new WeakMap();
 function textureId(source) {
@@ -15,9 +17,16 @@ export function material(kit, o, part) {
         const [color, normal, kind] = preset;
         mat = { color, normal, kind };
     }
+    if (!preset && o.mesh && o.alphaMode && o.alphaMode !== 'source') {
+        mat = { ...mat, kind: { mask: 61, blend: 62, opaque: 48 }[o.alphaMode] };
+    }
     const tint = new Color(o.tint);
     if (mat.tint) tint.multiply(mat.tint);
-    return { ...mat, tint, id: textureId(mat.color) + '|' + textureId(mat.normal) };
+    return {
+        ...mat,
+        tint,
+        id: textureId(mat.color) + '|' + textureId(mat.normal) + (mat.kind === 62 ? '|blend' : ''),
+    };
 }
 export function lighting(env) {
     const h = env.hour,
@@ -55,9 +64,11 @@ export function budget(entries) {
         edges = 0,
         vertices = 0,
         faces = 0;
-    for (const { o, model } of entries) {
+    for (const entry of entries) {
+        const { model } = entry,
+            o = entry.effective ?? entry.o;
         if (o.hidden || o.capture) continue;
-        if (o.solid) edges += model.edges.length;
+        if (o.solid) edges += (entry.edges ?? model.edges).length;
         const authored = model.authored && !o.meshCollision;
         if (o.solid && authored) contacts += model.hits.length / 19;
         if (!visibleMesh(o)) continue;
@@ -108,9 +119,11 @@ export function compile(doc, entries, kit, { preview = false, cached = null } = 
         fallBack;
     const bounds = cached?.bounds || [Infinity, Infinity, -Infinity, -Infinity];
     const spans = new Map();
-    for (const { o, model: m } of entries) {
+    for (const entry of entries) {
+        const { model: m, parent } = entry,
+            o = entry.effective ?? entry.o;
         if (o.hidden || o.capture) continue;
-        const mat = product(reflection, transform(o));
+        const mat = product(reflection, worldMatrix(entry.o, parent));
         const norm = normalMatrix(mat);
         if (o.type === 'start') {
             const pos = [o.p[0], -o.p[1], o.p[2] + 0.08, -o.r[2] * rad];
@@ -124,7 +137,7 @@ export function compile(doc, entries, kit, { preview = false, cached = null } = 
         addLamps(lamps, m, mat);
         if (o.solid && !preview) {
             const chains = new Map();
-            for (const e of m.edges) {
+            for (const e of entry.edges ?? m.edges) {
                 a.fromArray(e).apply(mat);
                 b.fromArray(e, 3).apply(mat);
                 if (a.clone().sub(b).length() ** 2 < 0.0016) continue;
@@ -138,7 +151,7 @@ export function compile(doc, entries, kit, { preview = false, cached = null } = 
                     ...b.toArray(),
                     ...n.toArray(),
                     ...v.toArray(),
-                    clamp(e[12] * o.s[2], 0.002, 0.25),
+                    clamp(e[12] * o.s[2] * (parent?.s[2] ?? 1), 0.002, 0.25),
                     e[13],
                     o.surface >= 0 ? o.surface : e[14],
                     chains.get(e[15]),
@@ -169,6 +182,7 @@ export function compile(doc, entries, kit, { preview = false, cached = null } = 
                 continue;
             }
             const style = material(kit, o, part);
+            if (parent) style.tint.multiply(new Color(parent.tint));
             if (!batches.has(style.id)) batches.set(style.id, { style, parts: [] });
             batches.get(style.id).parts.push({ key: o.key, part, style, mat, norm, override: !!o.material });
             nv += g.attributes.position.count;
@@ -182,11 +196,11 @@ export function compile(doc, entries, kit, { preview = false, cached = null } = 
     if (!preview && (!nt || !ni)) throw Error('Add a solid floor or a skateable mesh.');
     if (nv > 2e6 || ni > 6e6)
         throw Error('Reduce the rendered level to two million vertices and two million triangles.');
-    if (nt > 150000)
+    if (nt > collisionLimit)
         throw Error(
             'The map has ' +
                 nt.toLocaleString() +
-                ' collision faces. Hesh allows 150,000. Disable collision on decoration or add a simpler collision-only mesh.'
+                ' collision faces. Studio allows 2,000,000. Disable collision on decoration or add a simpler collision-only mesh.'
         );
     if (rails.length > 25000) throw Error('Hesh allows 25,000 grind segments.');
     if (batches.size > 64)
@@ -231,7 +245,9 @@ export function compile(doc, entries, kit, { preview = false, cached = null } = 
                 mesh[offset] = clamp(Math.round(127.5 * tint.r * (color?.getX(i) ?? 1)), 0, 255);
                 mesh[offset + 1] = clamp(Math.round(127.5 * tint.g * (color?.getY(i) ?? 1)), 0, 255);
                 mesh[offset + 2] = clamp(Math.round(127.5 * tint.b * (color?.getZ(i) ?? 1)), 0, 255);
-                mesh[offset + 3] = part.alpha?.[i] ?? 255;
+                mesh[offset + 3] =
+                    override || (style.kind === 48 && !part.k) ? 255 : (part.alpha?.[i] ?? 255);
+                if (style.kind === 61) u[j + 11] = style.cutoff << 16;
                 u[j + 9] = override ? style.kind : (part.k?.[i] ?? style.kind);
                 u[j + 10] = 255;
             }
@@ -352,10 +368,10 @@ export function encodeMesh(raw) {
 
 // While dragging, preserve UVs, tint and material words. Rewrite only the
 // transformed positions and inverse-transpose normals for this instance.
-export function patchObject(build, o, upload) {
+export function patchObject(build, o, upload, parent) {
     const spans = build.spans.get(o.key);
     if (!spans) return;
-    const mat = product(reflection, transform(o)),
+    const mat = product(reflection, worldMatrix(o, parent)),
         norm = normalMatrix(mat);
     const f = new Float32Array(build.mesh.buffer);
     for (const { g, base, offset } of spans) {

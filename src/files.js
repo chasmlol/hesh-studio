@@ -93,7 +93,11 @@ export async function openProject(blob) {
         start += len;
     }
     if (start !== blob.size) throw Error('Incomplete project.');
-    for (const o of doc.items) if (ids.has(o.type)) o.type = ids.get(o.type);
+    for (const o of doc.items)
+        if (ids.has(o.type)) {
+            o.type = ids.get(o.type);
+            if (o.children) for (const child of o.children) child.type = o.type;
+        }
     doc.id = crypto.randomUUID();
     return { doc, files };
 }
@@ -169,7 +173,7 @@ export async function exportMap(build, card) {
         )
     );
     files['INSTALL.txt'] = strToU8(
-        'Extract this pack inside site/game in the Hesh Studio 0.2 browser kit. Start the Studio launcher. Open /game/studio.html on that server. Each copy supports one installed map. Keep your editable .hesh separately.'
+        'This ZIP contains compiled level data. Use a matching Hesh Studio runtime for maps above 150,000 collision faces and GLB transparency. The legacy 0.2 browser kit only supports smaller maps without the new material modes. Extract into site/game and open /game/studio.html on its server. For desktop play, share your .hesh project and press P in Studio 0.5 or later.'
     );
     return download(metadata.name + ' - Hesh map.zip', zipSync(files, { level: 0 }));
 }
