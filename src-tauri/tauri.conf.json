@@ -1,7 +1,14 @@
 {
   "productName": "Hesh Studio",
   "identifier": "com.chasmlol.heshstudio",
-  "version": "0.3.0",
+  "version": "0.4.0",
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEJDNEQzNTQwQjg5ODIwOEQKUldTTklKaTRRRFZOdkxmOFN0Z25Ca0JKRU9va3d0cjh1K1BZdzlmbGtSM21YNFNhamZtUzVwSkMK",
+      "endpoints": ["https://github.com/chasmlol/hesh-studio/releases/latest/download/latest.json"],
+      "windows": { "installMode": "passive" }
+    }
+  },
   "build": {
     "beforeBuildCommand": "node tools/desktop.mjs",
     "frontendDist": "../target/desktop"
@@ -26,6 +33,7 @@
   },
   "bundle": {
     "active": true,
+    "createUpdaterArtifacts": false,
     "targets": [
       "nsis"
     ],

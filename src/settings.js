@@ -1,4 +1,6 @@
 import { $, esc, icon } from './ui.js';
+import { desktop } from './desktop.js';
+import { bindUpdates } from './updates.js';
 import './settings.css';
 
 const tabs = ['Sound', 'Skating', 'Graphics', 'Display', 'Camera', 'Feel'];
@@ -9,6 +11,12 @@ export function bindSettings(app) {
     const dialog = $('preferences');
     const list = $('settingRows');
     const status = $('settingStatus');
+    const updates =
+        desktop &&
+        bindUpdates(app, () => {
+            tab = 'Updates';
+            $('settings').click();
+        });
     let tab = tabs[0];
     let restoreVolume = 1;
     const display = () => {
@@ -18,8 +26,12 @@ export function bindSettings(app) {
     display();
 
     function render() {
-        const rows = game.rows(tab);
         for (const b of $('settingTabs').children) b.setAttribute('aria-pressed', b.textContent === tab);
+        if (tab === 'Updates') {
+            list.replaceChildren(updates.panel);
+            return;
+        }
+        const rows = game.rows(tab);
         list.replaceChildren();
         const apply = (i, action, value) => {
             try {
@@ -116,7 +128,7 @@ export function bindSettings(app) {
         }
     }
 
-    for (const name of tabs) {
+    for (const name of desktop ? [...tabs, 'Updates'] : tabs) {
         const button = document.createElement('button');
         button.textContent = name;
         button.onclick = () => {
@@ -137,9 +149,10 @@ export function bindSettings(app) {
     };
     $('closeSettings').onclick = $('doneSettings').onclick = () => dialog.close();
     dialog.addEventListener('click', (e) => {
-        if (e.target === dialog) dialog.close();
+        if (e.target === dialog && !updates.installing) dialog.close();
     });
     dialog.addEventListener('close', () => {
+        if (tab === 'Updates') tab = 'Sound';
         app.ride.resume();
         if (app.riding) $('game').focus();
     });

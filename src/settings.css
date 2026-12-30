@@ -94,6 +94,42 @@
     color: var(--muted);
     font-size: 12px;
 }
+#updateNotice {
+    color: var(--highlight);
+    background: #ff60351f;
+}
+#updates .settingLine {
+    gap: 12px;
+}
+#updates label {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 16px 0;
+    border-top: 1px solid var(--stroke);
+    color: var(--muted);
+}
+#updates #newVersion {
+    padding: 14px 0 20px;
+    border-top: 1px solid var(--stroke);
+}
+#updateNotes {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    margin: 0 0 12px;
+    line-height: 1.5;
+}
+#installHint {
+    display: block;
+    margin-bottom: 14px;
+    font-size: 12px;
+    color: var(--muted);
+}
+#downloadProgress {
+    width: 100%;
+    accent-color: var(--accent);
+    margin-bottom: 10px;
+}
 #doneSettings {
     min-width: 80px;
 }

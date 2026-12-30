@@ -117,11 +117,13 @@ class Studio {
             .then(() => saveProject(doc, files))
             .then(() => {
                 if (version === this.version) saveLabel('CloudCheck', 'Saved locally');
+                return true;
             })
             .catch((error) => {
                 console.error(error);
                 saveLabel('CloudOff', 'Unsaved');
                 toast('Local save failed. Press Ctrl S to save a backup.');
+                return false;
             });
         return this.serial;
     }

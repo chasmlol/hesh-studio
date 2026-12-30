@@ -1,5 +1,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod updates;
+use updates::{check_update, install_update, PendingUpdate};
+
 use std::{
     collections::VecDeque,
     fs::File,
@@ -116,8 +119,15 @@ fn main() {
                 let _ = window.eval("window.dispatchEvent(new Event('hesh-open'))");
             }
         }))
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .manage(PendingUpdate::default())
         .manage(projects)
-        .invoke_handler(tauri::generate_handler![take_project, save_export])
+        .invoke_handler(tauri::generate_handler![
+            take_project,
+            save_export,
+            check_update,
+            install_update
+        ])
         .run(tauri::generate_context!())
         .expect("could not start Hesh Studio");
 }

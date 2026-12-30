@@ -79,6 +79,24 @@ try {
     await wait(() => document.querySelector('.tile img')?.naturalWidth);
     console.log('Loaded', await page.title(), await page.locator('#title').innerText());
     await screenshot('studio');
+    if (process.env.STUDIO_TEST_FEED) {
+        await click('settings');
+        await page.locator('#settingTabs').getByText('Updates', { exact: true }).click();
+        await page.locator('#checkUpdate:enabled').click();
+        await wait(() => !document.querySelector('#checkUpdate').disabled);
+        assert.equal(await page.locator('#updateState').innerText(), 'You’re up to date.');
+        await screenshot('updates');
+        await click('startupCheck');
+        await click('doneSettings');
+        await page.reload();
+        await wait(() => document.querySelector('#engine')?.textContent === 'Play ready');
+        await click('settings');
+        await page.locator('#settingTabs').getByText('Updates', { exact: true }).click();
+        assert.equal(await page.locator('#startupCheck').isChecked(), false);
+        await click('startupCheck');
+        await click('doneSettings');
+        console.log('Verified live update feed and saved startup preference');
+    }
     if (process.env.STUDIO_TEST_SAVES) {
         for (const ext of ['hesh', 'zip']) {
             const dest = join(profile, 'My test map.' + ext);

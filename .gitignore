@@ -10,5 +10,7 @@ __pycache__/
 *.log
 *.zip
 .env*
+*.key
+*.sig
 output/
 .playwright-cli/

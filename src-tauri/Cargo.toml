@@ -1,6 +1,6 @@
 [package]
 name = "hesh-studio"
-version = "0.3.0"
+version = "0.4.0"
 edition = "2021"
 publish = false
 
@@ -8,9 +8,11 @@ publish = false
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+serde_json = "1"
 tauri = { version = "2", default-features = false, features = ["wry", "common-controls-v6"] }
 tauri-plugin-single-instance = "2"
 rfd = { version = "0.17", default-features = false }
+tauri-plugin-updater = { version = "2", default-features = false, features = ["native-tls"] }
 
 [features]
 custom-protocol = ["tauri/custom-protocol"]

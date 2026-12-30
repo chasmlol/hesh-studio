@@ -10,6 +10,12 @@ Build a skate spot, press **P** to ride it with Hesh's skater and physics, and p
 
 Open the gear in the editor or during Play. The Sound tab controls overall game volume and echo. Mute remembers the previous volume while Studio is running. Graphics, Display, Camera, Skating and Feel use Hesh’s own controls and presets. Settings pause Play and save locally, independently of the map. The game’s online, NPC and replay tools are outside the playtest.
 
+## Updates
+
+Install the latest Windows setup once if you are using 0.3.0 or the older browser launcher. From 0.4.0 onward, a small Update button appears in the editor when a newer release is available. **Settings → Updates** lets you check manually or turn off the startup check. The check requests a version file from GitHub. Your projects stay on your PC.
+
+Choose **Install and restart** when you are ready. Studio saves the open project and verifies the download with its built-in public key before starting the installer. Keep portable .hesh backups as well. The update signature is separate from Windows publisher signing, so Windows may warn about an unknown publisher when you run the setup manually.
+
 ## Make a map
 
 1. Install Hesh Studio and launch it from Start. The default Switchyard map is editable.
