@@ -1,8 +1,11 @@
-import { V, axis, rad, clamp, transform, inverse, angles, product } from './math.js';
+import { V, axis, rad, clamp, transform, inverse, angles, normalMatrix, product } from './math.js';
 import { worldMatrix } from './groups.js';
 import { defaults, terrain } from './kit.js';
-import { compile, lighting, patchObject, lampPositions } from './compiler.js';
+import { compile, lighting, patchDecal, patchObject, lampPositions } from './compiler.js';
+import { facing, tilt } from './decals.js';
+import { localPoint } from './paths.js';
 import { modelOf, loadSource } from './project.js';
+import { Relight } from './relight.js';
 import { Camera } from './camera.js';
 import { Overlay, localBounds, selectionBox } from './overlay.js';
 
@@ -28,6 +31,7 @@ export class Viewport {
         this.kit = kit;
         this.events = events;
         this.overlay = new Overlay(canvas, this.camera);
+        this.relight = new Relight(events.lighting);
         const size = () => {
             const w = canvas.clientWidth,
                 h = canvas.clientHeight;
@@ -58,7 +62,7 @@ export class Viewport {
             .then(async () => {
                 if (revision !== this.revision) return;
                 const build = compile({ env }, entries, this.kit, { preview: true });
-                await this.engine.stage(build);
+                await this.engine.stage({ ...build, volume: this.relight.volume(build, env) });
                 if (revision !== this.revision) return;
                 this.build = build;
                 this.light(this.env);
@@ -82,23 +86,48 @@ export class Viewport {
     }
     light(env) {
         this.env = env;
+        this.refreshLight();
+        if (this.build) this.relight.request(this.build, env, () => this.refreshLight());
+    }
+    // Upload one light volume at a time. Only the newest of those waiting counts.
+    async refreshLight() {
         this.lightDirty = true;
-        this.redraw();
+        if (this.lighting) return this.lighting;
+        this.lighting = (async () => {
+            while (this.lightDirty && this.build) {
+                this.lightDirty = false;
+                const { build, env } = this;
+                const volume = this.relight.volume(build, env);
+                await this.queue;
+                if (build !== this.build) continue;
+                await this.engine.light({ sky: lighting(env).sky, volume });
+                this.redraw();
+            }
+        })()
+            .catch((error) => this.events.error(error))
+            .finally(() => (this.lighting = null));
+        return this.lighting;
+    }
+    // The light for an exported map, with more rays than the preview.
+    async finalLight(build, env, progress) {
+        for (;;) {
+            clearTimeout(this.relight.timer);
+            const result = await this.relight.bake(build, env, 2, progress);
+            if (result) return result;
+        }
     }
     draw() {
         if (!this.build || this.paused) return;
-        if (this.lightDirty) {
-            const l = lighting(this.env);
-            this.engine.environment(l);
-            this.lightDirty = false;
-        }
         if (this.patch) {
             const moving = new Set(this.selected.map((e) => e.o));
-            for (const { o, parent } of this.entries)
-                if (moving.has(o) || moving.has(parent))
-                    patchObject(this.build, o, this.engine.patch, parent);
+            for (const entry of this.entries) {
+                const { o, parent } = entry;
+                if (!moving.has(o) && !moving.has(parent)) continue;
+                if (o.decal) patchDecal(this.build, entry, this.entries, this.engine.patch);
+                else patchObject(this.build, o, this.engine.patch, parent);
+            }
             if (this.selected.some(({ model }) => model.lights.length))
-                this.engine.lamps(lampPositions(this.entries));
+                this.engine.lamps(this.relight.lamps(lampPositions(this.entries)));
             this.patch = false;
         }
         this.engine.view(this.camera.pose());
@@ -172,11 +201,12 @@ export class Viewport {
         const cam = this.camera,
             d = cam.ray(x, y);
         let nearest = Infinity,
-            picked;
+            picked,
+            face;
         for (const { o, model, parent } of this.entries) {
             if (!model.parts.length) continue;
             const helper = o.type === 'start' || o.type === 'light' || o.type === 'edge' || o.capture;
-            if (helper && placement) continue;
+            if ((helper || o.decal) && placement) continue;
             const local = inverse(worldMatrix(o, parent)),
                 origin = cam.eye.clone().apply(local),
                 ray = d.clone().apply(local, 0);
@@ -192,10 +222,14 @@ export class Viewport {
                 last = Math.min(last, Math.max(a, b));
             }
             if (last < first) continue;
-            const dist = this.shape(model).hit([...origin.toArray(), ...ray.toArray()], nearest);
-            if (dist > 0 && dist < nearest) {
-                nearest = dist;
+            const line = [...origin.toArray(), ...ray.toArray()],
+                shape = this.shape(model),
+                dist = shape.hit(line, nearest);
+            // A decal lies on its wall. Let it win.
+            if (dist > 0 && dist < nearest + (o.decal ? 0.004 : 0)) {
+                nearest = Math.max(0.001, dist - (o.decal ? 0.008 : 0));
                 picked = o;
+                if (placement) face = { shape, line, matrix: worldMatrix(o, parent) };
             }
         }
         const floor = -cam.eye.z / d.z;
@@ -204,7 +238,19 @@ export class Viewport {
             : floor > 0 && Number.isFinite(floor)
               ? cam.eye.clone().addScaledVector(d, floor)
               : cam.target.clone();
-        return { o: picked, point };
+        let normal = new V(0, 0, 1);
+        if (face) {
+            const n = face.shape.normal(face.line);
+            if (n.length) normal = new V(...n).apply(normalMatrix(face.matrix)).normalize();
+            // Walls of a single sheet show both sides.
+            if (normal.dot(d) > 0) normal.scale(-1);
+        }
+        return { o: picked, point, normal };
+    }
+    // Where a decal lands under the mouse, standing upright on a wall.
+    stamp(x, y, spin = 0) {
+        const { o, point, normal } = this.pick(x, y, true);
+        return { o, point, matrix: facing(normal, this.camera.forward, spin) };
     }
     point(e) {
         const { point } = this.pick(...screen(e, this.canvas), true);
@@ -222,7 +268,36 @@ export class Viewport {
         };
         this.events.begin();
     }
+    // Slide a decal over the walls and floors under the mouse.
+    slide(x, y) {
+        const [entry] = this.selected,
+            hit = this.pick(x, y, true);
+        if (!hit.o) return;
+        entry.o.p = hit.point.toArray();
+        entry.o.r = angles(tilt(transform({ r: this.drag.originals[0].r }), hit.normal));
+    }
+    movePoint(x, y) {
+        const { o, i } = this.drag.point,
+            spot = this.events.snapPoint(o.rider, this.pick(x, y, true).point);
+        o.points[i].splice(0, 3, ...localPoint(o, spot.point));
+        if (spot.action && o.points[i][3] === 0) o.points[i][3] = spot.action;
+        this.events.moving();
+        this.redraw(false);
+    }
     moveDrag(x, y) {
+        if (this.drag.point) return this.movePoint(x, y);
+        if (
+            this.selected.length === 1 &&
+            this.selected[0].o.decal &&
+            this.mode === 'translate' &&
+            this.drag.handle.i === 3
+        ) {
+            this.slide(x, y);
+            this.patch = true;
+            this.events.moving();
+            this.redraw();
+            return;
+        }
         const { handle: h, originals, mode, x: startX, y: startY } = this.drag;
         const dx = x - startX,
             dy = y - startY;
@@ -404,7 +479,12 @@ export class Viewport {
             const [x, y] = screen(e, c);
             this.down = { x, y, sx: x, sy: y, button: e.button, id: e.pointerId };
             const h = e.button === 0 && this.overlay.hit(x, y);
-            if (h) this.beginDrag(h, x, y);
+            if (h) return this.beginDrag(h, x, y);
+            const point = e.button === 0 && !this.events.placing() && this.overlay.pathPoint(this, x, y);
+            if (point && this.selected.some((s) => s.o === point.o)) {
+                this.events.begin();
+                this.drag = { point };
+            }
         };
         c.onpointermove = (e) => {
             if (this.flight) {
@@ -417,6 +497,7 @@ export class Viewport {
             const [x, y] = screen(e, c),
                 d = this.down;
             if (!d) {
+                if (this.events.placing()) this.events.hover(x, y);
                 const hover = this.overlay.hit(x, y)?.i;
                 if (hover !== this.hover) {
                     this.hover = hover;
@@ -444,18 +525,29 @@ export class Viewport {
             const d = this.down;
             this.down = null;
             if (this.drag) {
+                const { point } = this.drag;
                 this.drag = null;
+                if (point && !d.moved) this.events.point(point);
                 // A drag that returns exactly to the starting transform does
                 // not create a history entry. Flush its last change on redraw.
                 this.events.finish();
                 this.redraw();
             } else if (!d.moved && d.button === 0 && e.type === 'pointerup') {
-                const { o, point } = this.pick(...screen(e, c), this.events.placing());
-                this.events.pick(o, !!(e.shiftKey || e.ctrlKey), point);
+                const at = screen(e, c),
+                    placing = this.events.placing();
+                const path =
+                    !placing && (this.overlay.pathPoint(this, ...at) ?? this.overlay.pathLine(this, ...at));
+                if (path) {
+                    this.events.pick(path.o, !!(e.shiftKey || e.ctrlKey));
+                    if (path.i !== undefined) this.events.point(path);
+                    return;
+                }
+                const { o, point, normal } = this.pick(...at, placing);
+                this.events.pick(o, !!(e.shiftKey || e.ctrlKey), point, normal, at);
             }
         };
         c.onpointerup = c.onpointercancel = c.onlostpointercapture = release;
-        c.ondblclick = () => this.focus();
+        c.ondblclick = () => (this.events.placing() ? this.events.enter() : this.focus());
         c.addEventListener(
             'wheel',
             (e) => {
@@ -480,10 +572,62 @@ export class Viewport {
     }
     recycle() {
         for (const [id] of this.kit.loaded) {
-            if (id.startsWith('prop_') || id.startsWith('clip_') || this.events.keep(id)) continue;
+            if (/^(prop|clip|decal)_/.test(id) || this.events.keep(id)) continue;
             this.kit.loaded.delete(id);
         }
         this.releaseShapes();
+    }
+    // Flat pictures and the path tools have no mesh to draw.
+    async card2d(def) {
+        const canvas = document.createElement('canvas');
+        canvas.width = 260;
+        canvas.height = 162;
+        const ctx = canvas.getContext('2d');
+        if (def.size) {
+            let image;
+            if (def.id.startsWith('decal_')) {
+                image = new Image();
+                image.src = './kit/decals/' + def.id + '.webp';
+                await image.decode();
+            } else {
+                await loadSource(this.kit, def.id);
+                image = await createImageBitmap(this.kit.loaded.get(def.id).color);
+            }
+            ctx.fillStyle = '#8f8b84';
+            ctx.fillRect(0, 0, 260, 162);
+            const scale = Math.min(236 / image.width, 138 / image.height);
+            const [w, h] = [image.width * scale, image.height * scale];
+            ctx.drawImage(image, (260 - w) / 2, (162 - h) / 2, w, h);
+            return canvas.toDataURL();
+        }
+        const ped = def.id === 'path_ped',
+            line = ped
+                ? [
+                      [40, 126],
+                      [40, 50],
+                      [120, 50],
+                      [120, 106],
+                      [214, 106],
+                      [214, 40],
+                  ]
+                : [
+                      [30, 120],
+                      [92, 44],
+                      [168, 118],
+                      [226, 46],
+                  ];
+        ctx.strokeStyle = ctx.fillStyle = ped ? '#ffd45c' : '#4fd8ff';
+        ctx.lineWidth = 5;
+        ctx.lineJoin = 'round';
+        ctx.beginPath();
+        for (const [x, y] of line) ctx.lineTo(x, y);
+        ctx.stroke();
+        for (const [x, y] of line) {
+            ctx.beginPath();
+            ctx.arc(x, y, 9, 0, 2 * Math.PI);
+            ctx.fill();
+        }
+        return canvas.toDataURL();
     }
     releaseShapes() {
         const used = new Set(this.entries.map((e) => e.model));
@@ -495,6 +639,7 @@ export class Viewport {
         }
     }
     async thumbnail(def) {
+        if (def.size || def.id.startsWith('path')) return this.card2d(def);
         if (def.id.startsWith('prop_') || def.id.startsWith('clip_')) await loadSource(this.kit, def.id);
         const o = defaults(def),
             model = def.id === 'ground' ? terrain(o, []) : modelOf(this.kit, o);

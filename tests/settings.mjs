@@ -55,3 +55,9 @@ export async function duringPlay(page) {
     assert(await page.locator('body.riding').count());
     console.log('Muted and resumed the current ride');
 }
+// Every GLB import lists the materials and maps it found.
+export async function closeReport(page) {
+    await page.locator('#modal[open]', { hasText: 'Imported' }).waitFor();
+    await page.keyboard.press('Escape');
+    await page.locator('#modal').waitFor({ state: 'hidden' });
+}

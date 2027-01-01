@@ -9,6 +9,8 @@ export const games = {
     b3: 'Parkade B3',
     plaza: 'Westside Plaza',
     osaka: 'Midnight Special',
+    lido: 'The Lido',
+    sunjay: 'SunJay Warehouse 1',
 };
 export const surfaces = [
     'Concrete',
@@ -27,6 +29,8 @@ export const special = [
     { id: 'start', name: 'Skater start', group: 'Tools' },
     { id: 'light', name: 'Point light', group: 'Tools' },
     { id: 'edge', name: 'Grind line', group: 'Tools' },
+    { id: 'path', name: 'Skater path', group: 'Tools', hint: 'A line for a skater to ride' },
+    { id: 'path_ped', name: 'Pedestrian path', group: 'Tools', hint: 'A route for people to walk' },
     { id: 'cube', name: 'Block primitive', group: 'Tools' },
     { id: 'cylinder', name: 'Cylinder', group: 'Tools' },
 ];
@@ -76,10 +80,13 @@ export function defaults(def) {
             return { ...base, tint: '#ffbb74', power: 45, radius: 12, solid: false };
         case 'edge':
             return { ...base, length: 4, radius: 0.03, kind: 0, surface: 4 };
+        case 'path':
+            return { ...base, solid: false, rider: 'skater', loop: false, count: 1, speed: 0, points: [] };
         case 'cube':
         case 'cylinder':
             return { ...base, material: 'slab' };
     }
+    if (def.size) return { ...base, decal: true, solid: false, opacity: 1, s: [...def.size, 0.3] };
     if (def.flags & 64) base.text = 'HESH';
     return base;
 }

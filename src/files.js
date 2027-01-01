@@ -1,6 +1,7 @@
 import { zipSync, strToU8 } from 'fflate';
 import { desktop, saveCopy } from './desktop.js';
 import { encodeMesh } from './compiler.js';
+import { png } from './volume.js';
 
 let db;
 async function transaction(mode, fn) {
@@ -97,6 +98,9 @@ export async function openProject(blob) {
         start += len;
     }
     if (start !== blob.size) throw Error('Incomplete project.');
+    // A picture also names its normal and roughness maps.
+    for (const f of doc.files)
+        for (const key of ['of', 'normal', 'rough']) if (ids.has(f[key])) f[key] = ids.get(f[key]);
     for (const o of doc.items)
         if (ids.has(o.type)) {
             o.type = ids.get(o.type);
@@ -112,8 +116,17 @@ async function gzip(bytes) {
         ).arrayBuffer()
     );
 }
-async function webp(c) {
-    return new Uint8Array(await (await c.convertToBlob({ type: 'image/webp', quality: 1 })).arrayBuffer());
+async function webp(c, quality = 1) {
+    return new Uint8Array(await (await c.convertToBlob({ type: 'image/webp', quality })).arrayBuffer());
+}
+// Imported PNGs are several times larger than they need to be.
+async function packed(blob, quality) {
+    if (blob.type === 'image/webp') return new Uint8Array(await blob.arrayBuffer());
+    const image = await createImageBitmap(blob, { colorSpaceConversion: 'none' });
+    const canvas = new OffscreenCanvas(image.width, image.height);
+    canvas.getContext('2d').drawImage(image, 0, 0);
+    image.close();
+    return webp(canvas, quality);
 }
 async function radar({ world, metadata }) {
     const canvas = new OffscreenCanvas(768, 768),
@@ -142,47 +155,56 @@ async function radar({ world, metadata }) {
     }
     return webp(canvas);
 }
-export async function exportMap(build, card) {
-    const { mesh, world, metadata, materials, sky, ambient } = build;
-    const files = {},
-        table = [];
-    const canvas = new OffscreenCanvas(4, 32),
-        ctx = canvas.getContext('2d');
-    ctx.fillStyle = 'rgb(' + ambient.map((x) => Math.round(127.5 * Math.sqrt(x))).join(',') + ')';
-    ctx.fillRect(0, 0, 4, 32);
-    files['art/studio_probes.webp'] = files['art/studio_light.webp'] = await webp(canvas);
+// The same files as a map that ships with Hesh. tools/studio.py in the game
+// adds them to its level list.
+export async function exportMap(build, card, light, progress = () => {}) {
+    const { mesh, world, metadata, materials, sky } = build;
+    const files = {};
+    // Every channel of the light has its own meaning. Keep it exact.
+    files['art/studio_light.webp'] = await png(light.lamps);
+    files['art/studio_probes.webp'] = await png(light.probes);
     files['art/ui_map_studio.webp'] = await radar(build);
     files['art/ui_card_studio.webp'] = new Uint8Array(await card.arrayBuffer());
-    // One GLB image may be used by many colour/normal pairs and render passes.
+    // Colour, normal, surface and glow. Many materials share the same image.
     const images = new Map();
-    for (const { color, normal } of materials) {
-        const pair = [];
-        for (const data of [color, normal]) {
-            if (!data || typeof data === 'string') {
-                pair.push(data || null);
-                continue;
+    for (const { color, normal, surface, glow } of materials)
+        for (const [data, quality] of [
+            [color, 0.9],
+            [normal, 0.95],
+            [surface, 0.92],
+            [glow, 0.9],
+        ])
+            if (data && typeof data !== 'string' && !images.has(data))
+                images.set(data, { key: 'studio_' + crypto.randomUUID(), quality });
+    let done = 0;
+    const queue = [...images];
+    await Promise.all(
+        Array.from({ length: 4 }, async () => {
+            while (queue.length) {
+                const [data, { key, quality }] = queue.shift();
+                files['art/' + key + '.webp'] = await packed(data, quality);
+                progress(++done / images.size);
             }
-            if (!images.has(data)) {
-                const key = 'studio_' + crypto.randomUUID();
-                files['art/' + key + '.webp'] = new Uint8Array(await data.arrayBuffer());
-                images.set(data, key);
-            }
-            pair.push(images.get(data));
-        }
-        table.push(pair);
-    }
-    files['spots/studio.json'] = strToU8(JSON.stringify({ ...metadata, materials: table, sky }));
+        })
+    );
+    const name = (data) => (typeof data === 'string' ? data : (images.get(data)?.key ?? null)) || null;
+    const level = {
+        ...metadata,
+        lights: light.lights,
+        materials: materials.map((m) => [m.color, m.normal, m.surface, m.glow].map(name)),
+        sky,
+        frame: light.frame,
+    };
+    files['spots/studio.json'] = strToU8(JSON.stringify(level));
     files['spots/studio.krz'] = await gzip(encodeMesh(mesh));
     files['spots/studio.world.krz'] = await gzip(world);
-    const html = await (await fetch(desktop ? './game/level-template.txt' : './game/index.html')).text();
-    files['studio.html'] = strToU8(
-        html.replace(
-            '<head>',
-            '<head><meta name="studio-map" content="' + encodeURIComponent(metadata.name) + '">'
-        )
-    );
     files['INSTALL.txt'] = strToU8(
-        'This ZIP contains compiled level data. Use a matching Hesh Studio runtime. The legacy 0.2 browser kit cannot play all Studio maps. Extract into site/game and open /game/studio.html on its server. For desktop play, share your .hesh project and press P in Studio 0.5.2 or later.'
+        'A finished Hesh map from Hesh Studio, with its own materials, baked light, decals and paths.\n\n' +
+            'To add it to the game, run this in the Web folder of Hesh:\n' +
+            'python tools/studio.py "' +
+            metadata.name +
+            ' - Hesh map.zip" map-id\n\n' +
+            'To keep working on the map, or to skate it in Studio, use the .hesh project file.\n'
     );
     return download(metadata.name + ' - Hesh map.zip', zipSync(files, { level: 0 }));
 }

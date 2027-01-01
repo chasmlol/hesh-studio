@@ -4,6 +4,8 @@ import { defaults, games, rad, terrain, transform, V } from './kit.js';
 import { loadLevel } from './levels.js';
 import { groupEntries } from './groups.js';
 import { importModel } from './import.js';
+import { addDecals, importPicture, isImage, loadDecal } from './decals.js';
+import { pathModel, validPath } from './paths.js';
 
 export const skyDefaults = { hour: 16.5, azimuth: 261, sun: 1, ambient: 1, fog: 22 };
 export const environmentKeys = ['hour', 'azimuth', 'sun', 'ambient', 'fog'];
@@ -125,7 +127,11 @@ export function assemble(doc, kit) {
             model: kit.loaded.get(doc.base),
         });
     for (const o of doc.items) {
-        if (o.type === 'ground') continue;
+        if (o.type === 'ground' || o.decal) continue;
+        if (o.type === 'path') {
+            entries.push({ o, model: pathModel(o) });
+            continue;
+        }
         const model = modelOf(kit, o);
         if (model.meshes) {
             groupEntries(o, model, entries);
@@ -152,6 +158,13 @@ export function assemble(doc, kit) {
         }
         entries.push({ o: ground, model: kit.floor.model });
     }
+    kit.decals ??= new Map();
+    addDecals(
+        doc.items.filter((o) => o.decal),
+        entries,
+        (o) => kit.loaded.get(o.type),
+        kit.decals
+    );
     return entries;
 }
 export async function loadSource(kit, id) {
@@ -162,6 +175,10 @@ export async function loadSource(kit, id) {
             kit.loaded.set(id, capture(kit.loaded.get(recipe.source), recipe));
             return;
         }
+        if (id.startsWith('decal_')) {
+            kit.loaded.set(id, await loadDecal(kit.defs.get(id)));
+            return;
+        }
         const model = await loadLevel(id, kit.defs.get(id));
         model.authored = true;
         kit.loaded.set(id, model);
@@ -170,25 +187,39 @@ export async function loadSource(kit, id) {
 export async function prepare(kit, doc, files) {
     for (const o of doc.items) if (o.clip) addClip(kit, o.clip);
     const ids = new Set(
-        doc.items.map((o) => o.type).filter((id) => id.startsWith('prop_') || id.startsWith('clip_'))
+        doc.items.map((o) => o.type).filter((id) => /^(prop|clip|decal)_/.test(id) && kit.defs.has(id))
     );
     if (doc.base) ids.add(doc.base);
     await Promise.all([...ids].filter((id) => !id.startsWith('clip_')).map((id) => loadSource(kit, id)));
     for (const id of ids) if (id.startsWith('clip_')) await loadSource(kit, id);
-    for (const { id, name } of doc.files) {
-        if (!kit.loaded.has(id)) {
-            const blob = files.get(id);
-            if (!blob) throw Error('Missing model ' + name);
-            kit.loaded.set(id, await importModel(new File([blob], name)));
-        }
+    for (const { id, name, of, normal, rough, directx } of doc.files) {
+        if (of || kit.loaded.has(id)) continue;
+        const read = (key) => {
+            const blob = files.get(key);
+            if (!blob) throw Error('Missing file ' + name);
+            return new File([blob], name);
+        };
+        kit.loaded.set(
+            id,
+            isImage(name)
+                ? await importPicture(read(id), {
+                      normal: normal && read(normal),
+                      rough: rough && read(rough),
+                      directx,
+                  })
+                : await importModel(read(id))
+        );
     }
 }
 export function imports(doc) {
-    return doc.files.map(({ id, name }) => ({
-        id,
-        name: name.replace(/\.(obj|glb)$/i, ''),
-        group: 'Imported',
-    }));
+    return doc.files
+        .filter((f) => !f.of)
+        .map(({ id, name, size }) => ({
+            id,
+            name: name.replace(/\.\w+$/, ''),
+            group: isImage(name) ? 'My decals' : 'Imported',
+            ...(size && { size }),
+        }));
 }
 export function validate(doc, kit) {
     const assert = (b) => {
@@ -200,7 +231,7 @@ export function validate(doc, kit) {
     const str = (x) => typeof x === 'string';
     assert(doc?.heshStudio === 1 && str(doc.title) && Array.isArray(doc.files));
     assert(Array.isArray(doc.items) && (!doc.base || Object.hasOwn(games, doc.base)));
-    const files = new Set(),
+    const files = new Map(),
         keys = new Set();
     for (const f of doc.files) {
         assert(
@@ -208,10 +239,13 @@ export function validate(doc, kit) {
                 /^import_[0-9a-f-]+$/.test(f.id) &&
                 !files.has(f.id) &&
                 str(f.name) &&
-                /\.(obj|glb)$/i.test(f.name)
+                (/\.(obj|glb)$/i.test(f.name) || isImage(f.name))
         );
-        files.add(f.id);
+        files.set(f.id, f);
+        if (isImage(f.name) && !f.of)
+            assert(Array.isArray(f.size) && f.size.length === 2 && f.size.every((x) => num(x, 0.001, 1000)));
     }
+    for (const f of doc.files) for (const id of [f.of, f.normal, f.rough]) assert(!id || files.has(id));
     for (const [i, key] of environmentKeys.entries()) assert(num(doc.env?.[key], 0, [24, 360, 3, 3, 100][i]));
     assert(doc.items.filter((o) => o.type === 'ground').length <= 1);
     for (const root of doc.items) {
@@ -240,6 +274,17 @@ export function validate(doc, kit) {
             assert(triple(o.p) && triple(o.r) && triple(o.s) && o.s.every((x) => Math.fround(x) > 0));
             assert(Number.isInteger(o.surface) && num(o.surface, -1, 9) && /^#[a-f0-9]{6}$/i.test(o.tint));
             assert(!o.material || Object.hasOwn(kit.materials, o.material));
+            for (const [key, most] of [
+                ['rough', 4],
+                ['bump', 4],
+                ['glow', 20],
+                ['lamps', 20],
+                ['opacity', 1],
+            ])
+                assert(o[key] === undefined || num(o[key], 0, most));
+            const picture = o.type.startsWith('decal_') || isImage(files.get(o.type)?.name ?? '');
+            assert(!!o.decal === picture && (!picture || (o === root && !o.solid && !files.get(o.type)?.of)));
+            if (o.type === 'path') assert(validPath(o, num));
             assert(!o.text || str(o.text));
             assert(
                 Array.isArray(o.values) &&

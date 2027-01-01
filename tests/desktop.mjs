@@ -11,7 +11,7 @@ import { createHash } from 'node:crypto';
 import { resolve, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { chromium } from 'playwright';
-import { testSettings, duringPlay } from './settings.mjs';
+import { testSettings, duringPlay, closeReport } from './settings.mjs';
 
 const exe = resolve(process.argv[2] || 'src-tauri/target/release/hesh-studio.exe');
 const output = resolve('output/playwright');
@@ -185,11 +185,7 @@ try {
         } finally {
             await session.detach();
         }
-        await wait(
-            () =>
-                document.querySelector('#toast').textContent.includes('Model imported') &&
-                document.querySelector('#loading').hidden
-        );
+        await closeReport(page);
         const count = await page.locator('#count').innerText();
         await wait(() => document.querySelector('#saved').textContent.includes('Saved locally'));
         console.log('Imported and autosaved', size, 'bytes', count, 'objects');
@@ -225,11 +221,7 @@ try {
     const chart = join(output, '290-textures.glb');
     if (existsSync(chart)) {
         await page.locator('#file').setInputFiles(chart);
-        await wait(
-            () =>
-                document.querySelector('#toast').textContent.includes('Model imported') &&
-                document.querySelector('#loading').hidden
-        );
+        await closeReport(page);
         await play();
         await click('undo');
         await click('assetsTab');
@@ -238,7 +230,7 @@ try {
     const glb = join(output, 'Painted slab.glb');
     if (existsSync(glb)) {
         await page.locator('#file').setInputFiles(glb);
-        await wait(() => document.querySelector('#toast').textContent.includes('Model imported'));
+        await closeReport(page);
         console.log('Imported Blender test model');
     }
     await play();

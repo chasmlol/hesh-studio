@@ -70,6 +70,9 @@ import {
     Cuboid,
     Move3d,
     CloudSun,
+    Waypoints,
+    Sticker,
+    Layers,
 } from 'lucide';
 const icons = {
     ChevronDown,
@@ -142,6 +145,9 @@ const icons = {
     Cuboid,
     Move3d,
     CloudSun,
+    Waypoints,
+    Sticker,
+    Layers,
 };
 export const $ = (id) => document.getElementById(id);
 export const icon = (name) => createElement(icons[name], { 'aria-hidden': 'true' }).outerHTML;
@@ -203,7 +209,8 @@ export function mount() {
             ['Select several', 'Shift + click'],
             ['Select / move / rotate / scale', 'Q W E R'],
             ['Frame selection / reset', 'F / Home'],
-            ['Grind line / start', 'G / X'],
+            ['Grind line / start / skater path', 'G / X / N'],
+            ['Decal size / turn while placing', '[ ] / , .'],
             ['Duplicate / delete', 'Ctrl D / Del'],
             ['Undo / redo', 'Ctrl Z / Ctrl Shift Z'],
             ['Search / hide panels', '/ or Tab'],
@@ -214,6 +221,8 @@ export function mount() {
             .join('')}</dl>
         <p>Expand a GLB in Scene or pick a mesh in the viewport. Edit its collision, material transparency and grind lines in Inspector. Shift-click meshes to switch collision on or off together.</p>
         <p>Ollie onto a rail or ledge to grind automatically. A selected mesh shows detected lines in mint. For a custom path, turn its grind lines off, press G and click both ends of the top surface.</p>
+        <p>Decals: pick one in Assets and click walls or floors. Drag the white handle to slide it over surfaces. Drop your own PNG on the window to add it.</p>
+        <p>Paths: press N and click a line for a skater. Points on rails become grinds. Pedestrian paths are under Tools. They come alive in Play.</p>
         <p>Studio autosaves locally on this device. Export a project file to back up your work or send it to another mapper.</p>`
         );
 }

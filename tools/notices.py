@@ -16,6 +16,7 @@ with (help_dir / 'Studio licenses.txt').open('w', encoding='utf8') as out:
         print(name, file=out)
         for path in licenses:
             print(path.read_text(encoding='utf8').split('## License')[-1], file=out)
+    print('Dirt, leak, damage and road paint decals use materials from ambientCG.com (CC0).\n', file=out)
     for package in metadata['packages']:
         if package['source'] is None:
             continue

@@ -10,7 +10,11 @@ import { sceneObjects, ownerOf, lockedObject, setChildren } from './groups.js';
 import { budget, compile } from './compiler.js';
 import { exportProject, exportMap, openProject, saveProject, restore, listProjects } from './files.js';
 import { Viewport } from './viewport.js';
-import { Browser, worldPanel, inspector, transformFields } from './panels.js';
+import { importPicture, isImage, pairPictures } from './decals.js';
+import { nearGrind, pathFrom, riders } from './paths.js';
+import { V, angles, transform } from './math.js';
+import { worldMatrix } from './groups.js';
+import { Browser, mapsText, worldPanel, inspector, transformFields } from './panels.js';
 import { $, icon, action, option, modal, dismiss, esc, mount, showError, toast, waitFrame } from './ui.js';
 
 const clone = structuredClone;
@@ -34,12 +38,24 @@ class Studio {
         this.kit = kit;
         this.view = new Viewport($('canvas'), kit, {
             error: showError,
+            lighting: (done, error) => {
+                const text = error
+                    ? 'Lighting failed'
+                    : done == null
+                      ? 'Play ready'
+                      : 'Baking light ' + Math.round(done * 100) + '%';
+                if (this.ride) $('engine').textContent = text;
+            },
             placing: () => !!this.place,
             keep: (id) => this.doc.files.some((f) => f.id === id) || id === this.doc.base,
             begin: () => this.begin(),
             moving: () => transformFields(this),
             finish: () => queueMicrotask(() => this.finish()),
-            pick: (o, multi, p) => this.pick(o?.type === 'ground' ? undefined : o, multi, p),
+            pick: (o, multi, p, normal, at) => this.pick(o?.type === 'ground' ? undefined : o, multi, p, at),
+            hover: (x, y) => this.hover(x, y),
+            enter: () => this.finishPath(),
+            point: ({ i }) => this.choosePoint(i),
+            snapPoint: (rider, p) => this.snapPoint(rider, p),
         });
         this.browser = new Browser(this);
         this.bind();
@@ -76,6 +92,7 @@ class Studio {
         this.placement(null);
         this.browser.refresh();
         this.browser.tab(true);
+        this.view.relight.forget();
         this.refresh(entries);
         this.view.recycle();
         await this.view.flush();
@@ -198,6 +215,7 @@ class Studio {
         return sceneObjects(this.doc).filter((o) => this.keys.has(o.key));
     }
     select(keys, world = false) {
+        this.view.point = undefined;
         this.keys = new Set(keys);
         for (const root of this.doc.items)
             if (root.children && this.keys.has(root.key)) {
@@ -219,8 +237,102 @@ class Studio {
         if (this.world) worldPanel(this);
         else inspector(this);
     }
-    pick(o, multi, p) {
+    choosePoint(i) {
+        this.view.point = i;
+        this.view.redraw(false);
+        this.panel();
+    }
+    // Grind lines anywhere on the map, for paths that go over a rail.
+    grindLines() {
+        if (this.grinds?.entries !== this.entries) {
+            const lines = [];
+            for (const { o, parent, model, edges, effective } of this.entries) {
+                const { solid, hidden } = effective ?? o;
+                const list = edges ?? model.edges;
+                if (!solid || hidden || !list?.length) continue;
+                const m = worldMatrix(o, parent);
+                for (const e of list)
+                    lines.push({
+                        a: new V().fromArray(e).apply(m),
+                        b: new V().fromArray(e, 3).apply(m),
+                        kind: e[13],
+                    });
+            }
+            this.grinds = { entries: this.entries, lines };
+        }
+        return this.grinds.lines;
+    }
+    snapPoint(rider, point) {
+        return (rider === 'skater' && nearGrind(this.grindLines(), point)) || { point, action: 0 };
+    }
+    hover(x, y) {
+        if (this.place === 'decal') {
+            const { size, spin, source, def, image } = this.brush;
+            const { o, point, matrix } = this.view.stamp(x, y, spin);
+            const s = (def.size ?? source.size).map((v) => v * size);
+            this.view.ghost = o ? { matrix, point, size: s, image } : null;
+            this.brush.at = [x, y];
+            this.view.redraw(false);
+        }
+        if (this.view.sketch) {
+            const { rider, points, fixed } = this.view.sketch;
+            const spot = this.snapPoint(rider, this.view.pick(x, y, true).point);
+            points.splice(fixed, 1, [...spot.point.toArray(), spot.action]);
+            this.view.redraw(false);
+        }
+    }
+    async stampMode(id) {
+        try {
+            if (!this.kit.loaded.has(id)) await loadSource(this.kit, id);
+        } catch (e) {
+            return showError(e);
+        }
+        const source = this.kit.loaded.get(id),
+            def = this.browser.defs.get(id);
+        this.placement('decal');
+        const brush = { id, def, source, size: 1, spin: 0 };
+        this.brush = brush;
+        brush.image = await createImageBitmap(source.color);
+    }
+    addPathPoint(p, at) {
+        const sketch = this.view.sketch,
+            { points, rider } = sketch;
+        // Clicking the first point again closes the loop.
+        const first = sketch.fixed > 2 && this.view.camera.project(new V(...points[0]));
+        if (first && Math.hypot(first.x - at[0], first.y - at[1]) < 12) return this.finishPath(true);
+        const spot = this.snapPoint(rider, p),
+            last = points[sketch.fixed - 1];
+        if (
+            last &&
+            spot.point
+                .clone()
+                .sub(new V(...last))
+                .length() < 0.3
+        )
+            return;
+        points.splice(sketch.fixed, 1, [...spot.point.toArray(), spot.action]);
+        sketch.fixed++;
+        this.view.redraw(false);
+    }
+    finishPath(loop = false) {
+        const sketch = this.view.sketch;
+        if (!sketch) return;
+        const points = sketch.points.slice(0, sketch.fixed);
+        if (points.length < 2) return toast('A path needs at least two points.');
+        this.placement(null);
+        const o = { ...defaults(this.kit.defs.get('path')), ...pathFrom(sketch.rider, points, loop) };
+        if (sketch.rider === 'ped') o.count = 2;
+        this.insert([o]);
+    }
+    pick(o, multi, p, at) {
         if (p && this.place) {
+            if (this.place === 'decal') {
+                const { id, size, spin } = this.brush;
+                const hit = this.view.stamp(...at, spin);
+                if (!hit.o) return toast('Click a wall, a floor or an object.');
+                return this.stick(id, hit, size);
+            }
+            if (this.place === 'path') return this.addPathPoint(p, at);
             if (this.place === 'start') {
                 this.placement(null);
                 this.add('start', p);
@@ -249,18 +361,30 @@ class Studio {
         if (this.keys.size !== 1 || !this.keys.has(o.key)) $('properties').scrollTop = 0;
         this.select(keys);
     }
-    placement(type) {
+    placement(type, rider = 'skater') {
         this.place = type;
         this.first = null;
         $('view').classList.toggle('placing', !!type);
         $('draw').classList.toggle('active', type === 'edge');
         $('spawn').classList.toggle('active', type === 'start');
+        $('path').classList.toggle('active', type === 'path');
         $('tip').hidden = !type;
+        this.view.ghost = null;
+        this.view.sketch = type === 'path' ? { rider, points: [], fixed: 0 } : null;
+        this.view.redraw(false);
         if (type) {
             this.select([], true);
             $('tip').textContent =
-                (type === 'start' ? 'Click a surface to add a start' : 'Click the first end of the grind') +
-                ' · Esc cancels';
+                {
+                    start: 'Click a surface to add a start',
+                    edge: 'Click the first end of the grind',
+                    decal: 'Click to stick it down · [ ] size · , . turn',
+                    path:
+                        riders[rider].name +
+                        ': click along the ground' +
+                        (rider === 'skater' ? ' and on rails' : '') +
+                        ' · Enter ends it · first point closes a loop · Backspace undoes',
+                }[type] + (type === 'decal' ? ' · Esc stops' : ' · Esc cancels');
         }
     }
     async add(id, point, extra = {}) {
@@ -268,6 +392,8 @@ class Studio {
         hideMobile();
         const def = this.browser.defs.get(id);
         if (!def) return;
+        if (id.startsWith('path')) return this.placement('path', id === 'path_ped' ? 'ped' : 'skater');
+        if (def.size) return this.stampMode(id);
         if (id === 'ground' && this.doc.items.some((i) => i.type === 'ground')) {
             this.select([this.doc.items.find((o) => o.type === 'ground').key]);
             return;
@@ -291,6 +417,26 @@ class Studio {
         }
         Object.assign(o, extra);
         this.insert([o]);
+    }
+    stick(id, { point, matrix }, scale = 1) {
+        const o = defaults(this.browser.defs.get(id));
+        o.p = point.toArray();
+        o.r = angles(matrix);
+        o.s = [o.s[0] * scale, o.s[1] * scale, o.s[2]];
+        // Stay in stamping mode, so the next click adds another one.
+        this.edit(() => this.doc.items.push(o));
+    }
+    async dropDecal(id, at) {
+        try {
+            if (!this.kit.loaded.has(id)) await loadSource(this.kit, id);
+            const hit = this.view.stamp(...at);
+            if (!hit.o) return toast('Drop it on a wall, a floor or an object.');
+            this.placement(null);
+            this.stick(id, hit);
+            this.select([this.doc.items.at(-1).key]);
+        } catch (e) {
+            showError(e);
+        }
     }
     captureBox() {
         const pos = this.view.camera.target.clone();
@@ -428,14 +574,19 @@ class Studio {
     importDialog() {
         modal(
             'Import model',
-            action('chooseModel', 'Import', 'Choose GLB or OBJ', 'Or drop files straight onto the viewport') +
-                '<p>In Blender, use File → Export → glTF 2.0 and select GLB. Use metres, +Y Up, UVs and embedded textures. Turn off animation and skinning.</p><p>GLB meshes appear under the file in Scene. Select a mesh to adjust collision or grinds. OBJ imports geometry only. Use G for a manual grind line.</p>'
+            action(
+                'chooseModel',
+                'Import',
+                'Choose GLB, OBJ or pictures',
+                'Or drop files straight onto the viewport'
+            ) +
+                '<p>In Blender, use File → Export → glTF 2.0 and select GLB. Use metres, +Y Up, UVs and embedded textures. Turn off animation and skinning. Turn on Punctual Lights to bring your lamps.</p><p>Colour, normal, roughness, metallic, occlusion and emission maps come along when they are plugged into the Principled BSDF. Studio tells you what it found.</p><p>A PNG, JPG or WebP becomes a decal. Add a normal or roughness map by dropping it together with the picture, for example <b>tag.png</b>, <b>tag_normal.png</b> and <b>tag_rough.png</b>.</p>'
         );
         $('chooseModel').onclick = () => this.choose(false);
     }
     choose(project) {
         dismiss();
-        $('file').accept = project ? '.hesh' : '.glb,.obj';
+        $('file').accept = project ? '.hesh' : '.glb,.obj,.png,.jpg,.jpeg,.webp';
         $('file').multiple = !project;
         $('file').value = '';
         $('file').click();
@@ -457,10 +608,16 @@ class Studio {
                 await this.open(opened.doc, opened.files);
                 return;
             }
+            const pictures = files.filter((f) => isImage(f.name));
+            if (pictures.length && !replacement) await this.addPictures(pictures);
+            files = files.filter((f) => !pictures.includes(f));
+            if (!files.length) return;
             const models = [];
             for (const file of files) {
                 if (!/\.(glb|obj)$/i.test(file.name))
-                    throw Error('Export your Blender scene as a GLB or OBJ, or open a .hesh project.');
+                    throw Error(
+                        'Export your Blender scene as a GLB or OBJ, open a .hesh project, or drop a PNG as a decal.'
+                    );
                 const id = 'import_' + identity();
                 const model = await importModel(file);
                 const name = file.name;
@@ -498,12 +655,63 @@ class Studio {
             this.browser.refresh();
             this.view.focus();
             if (models.some((m) => m.model.meshes)) this.browser.tab(false);
-            toast('Model imported. Select meshes in Scene to edit collision and grinds.');
+            this.importReport(models);
         });
+    }
+    // Say what came along from Blender, so a missing map is noticed at once.
+    importReport(models) {
+        const found = models.filter((m) => m.model.maps);
+        if (!found.length) return toast('Model imported.');
+        const lines = found.flatMap(({ name, model: { maps, lights, notes } }) => [
+            `<p><b>${esc(name)}</b></p>` + mapsText(maps, lights),
+            ...notes.map((n) => '<p class="note">' + esc(n) + '</p>'),
+        ]);
+        const missing = found.some(({ model: { maps } }) => !maps.normal || !maps.surface);
+        modal(
+            'Imported',
+            lines.join('') +
+                (missing
+                    ? '<p>A map counts when it is an image plugged straight into the Principled BSDF: roughness into Roughness, and normals through a Normal Map node. Bake procedural materials to images first.</p>'
+                    : '')
+        );
+    }
+    // Pictures wait in the library until they are stuck somewhere.
+    async addPictures(pictures) {
+        const added = [];
+        for (const set of pairPictures(pictures)) {
+            const model = await importPicture(set.file, set);
+            const ids = {},
+                files = [];
+            for (const role of ['file', 'normal', 'rough'])
+                if (set[role]) {
+                    ids[role] = 'import_' + identity();
+                    files.push({ id: ids[role], name: set[role].name, file: set[role] });
+                }
+            added.push({ model, files, ids, size: model.size.map((v) => v * 1.5), directx: !!set.directx });
+        }
+        this.edit(() => {
+            for (const { model, files, ids, size, directx } of added) {
+                this.kit.loaded.set(ids.file, model);
+                for (const { id, name, file } of files) {
+                    this.files.set(id, file);
+                    this.doc.files.push(
+                        id === ids.file
+                            ? { id, name, size, normal: ids.normal, rough: ids.rough, directx }
+                            : { id, name, of: ids.file }
+                    );
+                }
+            }
+        });
+        this.browser.refresh();
+        this.browser.tab(true);
+        $('group').value = 'My decals';
+        this.browser.render();
+        if (added.length === 1) await this.stampMode(added[0].ids.file);
+        else toast(added.length + ' decals added. Pick one and click a wall.');
     }
     fileMenu() {
         const used = new Set(this.doc.items.map((o) => o.type));
-        const unused = this.doc.files.filter((f) => !used.has(f.id));
+        const unused = this.doc.files.filter((f) => !used.has(f.of ?? f.id));
         modal(
             'Project',
             `<form id="nameForm" class="actions"><input id="mapName" aria-label="Map name" maxlength="64" value="${esc(this.doc.title)}"><button class="mutedButton">Rename</button></form>` +
@@ -529,7 +737,7 @@ class Studio {
             $('prune').onclick = () => {
                 dismiss();
                 this.edit(() => {
-                    this.doc.files = this.doc.files.filter((f) => used.has(f.id));
+                    this.doc.files = this.doc.files.filter((f) => used.has(f.of ?? f.id));
                 });
                 this.browser.refresh();
             };
@@ -619,22 +827,46 @@ class Studio {
                 action(
                     'publish',
                     'PackageOpen',
-                    desktop ? 'Game map data · .zip' : 'Playable map · .zip',
-                    'Hesh level data, radar, cover image and imported textures.'
+                    'Finished map · .zip',
+                    'For adding it to Hesh: materials, baked light, decals, paths and collision.'
                 ) +
-                (desktop
-                    ? '<p>Send a <b>.hesh</b> file to another mapper. They can open it and press <b>P</b> to skate. Use the same Studio version for large maps. The ZIP holds compiled map data for a compatible runtime.</p>'
-                    : '<p>For a playable build, extract the map ZIP into <b>site/game</b> in the browser release. Start its launcher, then open <b>/game/studio.html</b> on that server.</p>')
+                '<p>Send the <b>.hesh</b> file to another mapper or to whoever builds the game. They can open it here, edit it and press <b>P</b> to skate. The ZIP is the finished level for the game itself and cannot be edited.</p>'
         );
         $('download').onclick = () => this.backup();
         $('publish').onclick = () =>
             this.task('Building your Hesh map…', async () => {
+                const preview = await this.view.flush(),
+                    card = await this.view.card();
+                const light = await this.view.finalLight(preview, this.doc.env, (done) =>
+                    loading('Baking light… ' + Math.round(done * 100) + '%')
+                );
                 const saved = await exportMap(
                     compile(this.doc, this.entries, this.kit),
-                    await this.view.card()
+                    card,
+                    light,
+                    (done) => loading('Packing textures… ' + Math.round(done * 100) + '%')
                 );
                 if (saved !== false) toast(desktop ? 'Map ZIP saved' : 'Map ZIP download started');
             });
+    }
+    placingKey(k) {
+        if (this.place === 'path') {
+            const sketch = this.view.sketch;
+            if (k === 'enter') this.finishPath();
+            else if (k === 'backspace' && sketch.fixed) {
+                sketch.points.splice(--sketch.fixed, 1);
+                this.view.redraw(false);
+            } else return k === 'backspace';
+            return true;
+        }
+        if (this.place !== 'decal') return false;
+        const { brush } = this;
+        if (k === '[' || k === ']')
+            brush.size = Math.min(20, Math.max(0.05, brush.size * (k === ']' ? 1.15 : 1 / 1.15)));
+        else if (k === ',' || k === '.') brush.spin += k === '.' ? -15 : 15;
+        else return false;
+        if (brush.at) this.hover(...brush.at);
+        return true;
     }
     bind() {
         $('project').onclick = () => this.fileMenu();
@@ -677,6 +909,7 @@ class Studio {
             this.view.setSnap(+$('step').value);
         };
         $('draw').onclick = () => this.placement(this.place === 'edge' ? null : 'edge');
+        $('path').onclick = () => this.placement(this.place === 'path' ? null : 'path');
         $('spawn').onclick = () => this.placement(this.place === 'start' ? null : 'start');
         $('expand').onclick = () => document.body.classList.toggle('wide');
         for (const b of document.querySelectorAll('[data-axis]'))
@@ -703,7 +936,10 @@ class Studio {
             if (this.riding || this.busy || $('modal').open || $('preferences').open) return;
             const point = e.target === $('canvas') ? this.view.point(e) : null;
             const id = e.dataTransfer.getData('text/hesh');
-            if (id && point) this.add(id, point);
+            const rect = $('canvas').getBoundingClientRect();
+            if (id && point && this.browser.defs.get(id)?.size)
+                this.dropDecal(id, [e.clientX - rect.left, e.clientY - rect.top]);
+            else if (id && point) this.add(id, point);
             else this.receive([...e.dataTransfer.files], point);
         });
         window.addEventListener('keydown', (e) => {
@@ -715,6 +951,7 @@ class Studio {
             if (!this.doc || this.busy || this.view.drag || $('modal').open) return;
             if (this.view.flightKey(e)) return;
             const k = e.key.toLowerCase();
+            if (!e.target.matches('input,select,textarea') && this.placingKey(k)) return e.preventDefault();
             if (e.target.matches('input,select,textarea')) {
                 if ((e.ctrlKey || e.metaKey) && (k === 's' || k === 'o')) e.target.blur();
                 else if (
@@ -765,6 +1002,7 @@ class Studio {
                 home: 'home',
                 g: 'draw',
                 x: 'spawn',
+                n: 'path',
                 p: 'play',
                 tab: 'expand',
                 '?': 'help',
@@ -782,13 +1020,14 @@ class Studio {
 }
 async function start() {
     mount();
-    const [bytes, materials, props] = await Promise.all([
+    const [bytes, materials, props, decals] = await Promise.all([
         read('./kit/parts.wasm', 'arrayBuffer'),
         read('./kit/materials.json'),
         read('./kit/scenery.json'),
+        read('./kit/decals.json'),
     ]);
     const kit = await loadKit(bytes, materials);
-    for (const def of props) kit.defs.set(def.id, def);
+    for (const def of [...props, ...decals]) kit.defs.set(def.id, def);
     try {
         for (const clip of JSON.parse(localStorage.getItem('hesh.clips') || '[]')) addClip(kit, clip);
     } catch (e) {

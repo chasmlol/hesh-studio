@@ -9,34 +9,44 @@ echo. Use Test sound to check it. Play pauses while Settings is open.
 Your preferences stay on this PC and are never baked into a map.
 
 1. Open the project menu beside the Hesh logo to start a new map. Switchyard is
-   an editable example. The four original levels are also available as bases.
+   an editable example. The six levels of the game are also available as bases.
 2. Drag a part onto a surface. Adjust it in Inspector. In World, choose the time
    and lighting. Drag the blue square on the move tool to keep the same height.
    To use existing map scenery, choose World > Capture map asset
    on a base map. Resize the box, name the selection and save to Captured.
 3. Drop a static GLB or OBJ on the viewport. Use File > Export > glTF 2.0 > GLB
-   in Blender, with +Y Up and embedded textures. Or drop a .blend onto Blender
+   in Blender, with +Y Up and embedded textures. Colour, normal, roughness,
+   metallic and emission images plugged into the Principled BSDF all come
+   along, and so do point lamps. The report after the import lists what it
+   found. Or drop a .blend onto Blender
    to GLB.cmd on a PC with Blender installed. It exports visible geometry beside
    the original file. Use only trusted Blender files. Select a model and choose
    Update all copies in Inspector to load a revised export in the same places.
    Expand the GLB in Scene or click a mesh in the viewport to edit it.
    Shift-click several meshes to turn off collision on scenery. Set Transparency
    to Alpha cutout for decals or Alpha blend for glass if the file says opaque.
-4. Press X and click a surface to place your start. Rotate its arrow with E.
+4. Add detail with Decals in the library. Pick one and click a wall, floor or
+   model. [ and ] change the size, comma and full stop turn it, Esc stops.
+   Drop your own PNGs on the viewport to use them the same way. Files named
+   tag.png, tag_normal.png and tag_roughness.png become one decal.
+5. Press N and click points to draw a skater path. Click both ends of a rail
+   to grind it. Enter ends the path. Pedestrian path works the same way.
+6. Press X and click a surface to place your start. Rotate its arrow with E.
    Select a mesh to check its mint grind lines. Change Grind lines under
    Skating, or choose Off and press G to draw a custom line between two points.
-5. Press P to skate. W pushes, A/D steer and Space pops. Ollie onto a rail
+7. Press P to skate. W pushes, A/D steer and Space pops. Ollie onto a rail
    or ledge to grind automatically. F steps off, Home restarts and Esc returns.
-6. Ctrl S saves an editable .hesh copy including imported models. Open it
+8. Ctrl S saves an editable .hesh copy including imported models. Open it
    by double-clicking or dropping it on Studio. Send that file to a mapper
    using the same version. Autosaves stay in the app, separate from any old
    browser saves. Use Ctrl S in the earlier editor to transfer those.
 
 The Blender conversion helper is under Help in the installation folder.
-Use Studio 0.5.2 or newer for large maps. You can import files over
+You can import files over
 256 MB and double-click projects over 512 MB. Available memory, graphics
 hardware and disk space affect how much your PC can handle.
-ZIP exports are compiled map data. To skate a map, open the .hesh and press P.
+Export > Finished map makes a ZIP for adding the level to the game. To skate
+or edit a map, open the .hesh. Send that file along with the ZIP.
 
 Viewport controls
 Hold the right mouse button to look around and fly with WASD. Q goes down,

@@ -2,6 +2,7 @@ import earcut from 'earcut';
 import { Bounds, V, Color, transform, product, determinant, normalMatrix } from './math.js';
 import { geometry, bounds, translate } from './geometry.js';
 import { empty } from './kit.js';
+import { Images } from './textures.js';
 
 const bad = (message = 'Invalid mesh data.') => {
     throw Error(message);
@@ -127,7 +128,13 @@ async function obj(file) {
             }
         }
     return indices.length
-        ? [makePart(up, p, hasNormals ? n : null, u, c, indices, { kind: 48, tint: new Color(0xffffff) })]
+        ? [
+              makePart(up, p, hasNormals ? n : null, u, c, indices, {
+                  kind: 48,
+                  tint: new Color(0xffffff),
+                  rough: 0.85,
+              }),
+          ]
         : [];
 }
 
@@ -160,6 +167,8 @@ async function glbData(file) {
                 'KHR_mesh_quantization',
                 'KHR_texture_transform',
                 'KHR_materials_unlit',
+                'KHR_materials_emissive_strength',
+                'KHR_lights_punctual',
                 'EXT_texture_webp',
                 'EXT_mesh_gpu_instancing',
             ].includes(key)
@@ -287,23 +296,6 @@ async function glbData(file) {
     }
     return { doc, view, accessor };
 }
-async function packImage(data) {
-    const image = await createImageBitmap(data instanceof Blob ? data : new Blob([data]), {
-        colorSpaceConversion: 'none',
-        premultiplyAlpha: 'none',
-    });
-    try {
-        const scale = Math.min(1, 4096 / Math.max(image.width, image.height));
-        const canvas = new OffscreenCanvas(
-            Math.max(1, Math.round(image.width * scale)),
-            Math.max(1, Math.round(image.height * scale))
-        );
-        canvas.getContext('2d').drawImage(image, 0, 0, canvas.width, canvas.height);
-        return await canvas.convertToBlob({ type: 'image/webp', quality: 0.97 });
-    } finally {
-        image.close();
-    }
-}
 function localMatrix(node) {
     if (node.matrix) {
         if (node.matrix.length !== 16) bad();
@@ -326,35 +318,123 @@ function localMatrix(node) {
 }
 async function glb(file) {
     const { doc, view, accessor } = await glbData(file);
-    const textures = new Map(),
-        parts = [],
-        visited = new Set();
+    const parts = [],
+        visited = new Set(),
+        lights = [],
+        notes = new Set(),
+        materials = new Map();
     const nodes = [],
         occurrences = new Map();
-    function texture(info) {
-        if (!info) return null;
-        const t = doc.textures[info.index],
-            id = t.extensions?.EXT_texture_webp?.source ?? t.source;
-        if (!textures.has(id)) {
-            const image = doc.images[id];
-            textures.set(
-                id,
-                packImage(image.uri === undefined ? view(image.bufferView) : embedded(image.uri))
-            );
+    const images = new Images(doc.images?.length ?? 0, async (id) => {
+        const image = doc.images[id] ?? bad('Missing GLB texture.');
+        // Copy the bytes. Blender may overwrite the file while it is open here.
+        const data =
+            image.uri === undefined ? await view(image.bufferView).arrayBuffer() : embedded(image.uri);
+        return new Blob([data], { type: image.mimeType || '' });
+    });
+    const source = (info) => {
+        const t = doc.textures?.[info.index] ?? bad('Missing GLB texture.');
+        return t.extensions?.EXT_texture_webp?.source ?? t.source ?? bad('Use PNG, JPEG or WebP textures.');
+    };
+    const mapping = (info) => {
+        const t = info.extensions?.KHR_texture_transform ?? {};
+        return JSON.stringify([
+            t.texCoord ?? info.texCoord ?? 0,
+            t.scale ?? [1, 1],
+            t.offset ?? [0, 0],
+            t.rotation ?? 0,
+        ]);
+    };
+    const number = (x, fallback, lo, hi) => {
+        const v = x ?? fallback;
+        if (!Number.isFinite(v)) bad('Invalid GLB material.');
+        return Math.min(hi, Math.max(lo, v));
+    };
+    // One Blender material: its four images, and the numbers that scale them.
+    async function readMaterial(index) {
+        const def = doc.materials?.[index] ?? {},
+            pbr = def.pbrMetallicRoughness ?? {},
+            name = def.name || 'Unnamed material';
+        const { baseColorTexture: color, metallicRoughnessTexture: finish } = pbr,
+            { normalTexture: normal, emissiveTexture: glow } = def;
+        let ao = def.occlusionTexture;
+        const primary = color ?? normal ?? finish ?? glow;
+        if (ao && (!primary || mapping(ao) !== mapping(primary))) {
+            // A second UV map usually belongs to a lightmap. Studio bakes its own light.
+            ao = null;
+            notes.add(name + ': ambient occlusion on a second UV map was left out.');
         }
-        return textures.get(id);
+        for (const [label, info] of [
+            ['normal map', normal],
+            ['roughness map', finish],
+            ['emission map', glow],
+        ])
+            if (info && mapping(info) !== mapping(primary))
+                notes.add(name + ': the ' + label + ' uses the UVs and tiling of the colour texture.');
+        const factor = pbr.baseColorFactor ?? [1, 1, 1, 1];
+        const mode = def.alphaMode ?? 'OPAQUE';
+        if (!['OPAQUE', 'BLEND', 'MASK'].includes(mode) || factor.length !== 4) bad('Invalid GLB material.');
+        ensureFinite(factor);
+        const emission = def.emissiveFactor ?? [0, 0, 0];
+        if (emission.length !== 3) bad('Invalid GLB material.');
+        ensureFinite(emission);
+        const strength = number(
+            def.extensions?.KHR_materials_emissive_strength?.emissiveStrength,
+            1,
+            0,
+            10000
+        );
+        const peak = Math.max(...emission),
+            power = Math.min(32, Math.max(0, peak * strength));
+        const [colorMap, normalMap, surfaceMap, glowMap] = await Promise.all([
+            color && images.plain(source(color)),
+            normal && images.plain(source(normal)),
+            (finish || ao) &&
+                images.surface(
+                    finish ? source(finish) : null,
+                    ao ? source(ao) : null,
+                    number(ao?.strength, 1, 0, 1)
+                ),
+            power > 0 &&
+                images.glow(
+                    glow ? source(glow) : null,
+                    emission.map((x) => Math.max(0, x / peak))
+                ),
+        ]);
+        return {
+            primary,
+            opacity: factor[3],
+            mat: {
+                name,
+                kind: mode === 'MASK' ? 61 : mode === 'BLEND' ? 62 : 48,
+                cutoff: Math.round(number(def.alphaCutoff, 0.5, 0, 1) * 255),
+                tint: new Color(...factor.slice(0, 3)),
+                rough: number(pbr.roughnessFactor, index === undefined ? 0.85 : 1, 0, 1),
+                metal: number(pbr.metallicFactor, index === undefined ? 0 : 1, 0, 1),
+                // glTF normal maps are drawn for OpenGL, with green pointing up.
+                bump: normal ? -number(normal.scale, 1, 0, 4) : 0,
+                power,
+                color: colorMap || null,
+                normal: normalMap || null,
+                surface: surfaceMap || null,
+                glow: glowMap || null,
+            },
+        };
     }
+    const materialOf = (index) => {
+        if (!materials.has(index)) materials.set(index, readMaterial(index));
+        return materials.get(index);
+    };
     async function primitive(def, matrix) {
         if ((def.mode ?? 4) !== 4) bad('Export triangulated static meshes.');
         const a = def.attributes;
         const pos = await accessor(a.POSITION, [3]),
             norm = a.NORMAL === undefined ? null : await accessor(a.NORMAL, [3]);
         const color = a.COLOR_0 === undefined ? null : await accessor(a.COLOR_0, [3, 4]);
-        const material = doc.materials?.[def.material] || {},
-            pbr = material.pbrMetallicRoughness || {};
-        const map = pbr.baseColorTexture || material.normalTexture,
-            uvTransform = map?.extensions?.KHR_texture_transform;
+        const { mat, primary: map, opacity: fade } = await materialOf(def.material);
+        const uvTransform = map?.extensions?.KHR_texture_transform;
         const uvKey = 'TEXCOORD_' + (uvTransform?.texCoord ?? map?.texCoord ?? 0);
+        if (map && a[uvKey] === undefined) notes.add(mat.name + ': a mesh has textures but no UV map.');
         const tex = a[uvKey] === undefined ? null : await accessor(a[uvKey], [2]);
         const [sx, sy] = uvTransform?.scale || [1, 1],
             [dx, dy] = uvTransform?.offset || [0, 0],
@@ -363,18 +443,9 @@ async function glb(file) {
         const count = idx?.count ?? pos.count;
         if (count % 3 || [norm, color, tex].some((attr) => attr && attr.count !== pos.count))
             bad('Inconsistent glTF primitive data.');
-        const factor = pbr.baseColorFactor ?? [1, 1, 1, 1];
-        const mode = material.alphaMode ?? 'OPAQUE';
         // Keep alpha even on OPAQUE imports so the mapper can opt into
         // a cutout or blend for incorrectly tagged Blender materials.
-        const alpha = factor[3] !== 1 || color?.size === 4 ? new Uint8Array(pos.count) : null;
-        if (
-            !['OPAQUE', 'BLEND', 'MASK'].includes(mode) ||
-            factor.length !== 4 ||
-            !Number.isFinite(factor[3]) ||
-            !Number.isFinite(material.alphaCutoff ?? 0.5)
-        )
-            bad('Invalid GLB material.');
+        const alpha = fade !== 1 || color?.size === 4 ? new Uint8Array(pos.count) : null;
         const p = new Float32Array(pos.count * 3),
             n = norm ? new Float32Array(pos.count * 3) : null,
             u = tex ? new Float32Array(pos.count * 2) : null,
@@ -392,7 +463,7 @@ async function glb(file) {
                 if (color) c[3 * i + j] = color.at(i, j);
             }
             if (alpha) {
-                const opacity = factor[3] * (color?.size === 4 ? color.at(i, 3) : 1);
+                const opacity = fade * (color?.size === 4 ? color.at(i, 3) : 1);
                 if (!Number.isFinite(opacity)) bad('Invalid vertex alpha.');
                 alpha[i] = Math.round(Math.max(0, Math.min(1, opacity)) * 255);
             }
@@ -403,19 +474,27 @@ async function glb(file) {
                 u[i * 2 + 1] = dy + x * Math.sin(angle) + y * Math.cos(angle);
             }
         }
-        const tint = (pbr.baseColorFactor || [1, 1, 1, 1]).slice(0, 3);
-        if (tint.length !== 3) bad();
-        ensureFinite(tint);
-        parts.push(
-            makePart(matrix, p, norm ? n : null, u, c, tri, {
-                kind: mode === 'MASK' ? 61 : mode === 'BLEND' ? 62 : 48,
-                cutoff: Math.round(Math.min(1, Math.max(0, material.alphaCutoff ?? 0.5)) * 255),
-                tint: new Color(...tint),
-                color: await texture(pbr.baseColorTexture),
-                normal: await texture(material.normalTexture),
-            })
-        );
+        parts.push(makePart(matrix, p, norm ? n : null, u, c, tri, mat));
         if (alpha) parts.at(-1).alpha = alpha;
+    }
+    const wanted = (doc.meshes ?? []).flatMap((m) => m.primitives.map((p) => p.material));
+    await Promise.all([...new Set(wanted)].map(materialOf));
+    function lamp(def, matrix) {
+        if (!def) bad('Missing GLB light.');
+        if (def.type === 'directional') {
+            notes.add('The sun from Blender was left out. Set the time of day under World.');
+            return;
+        }
+        const color = def.color ?? [1, 1, 1];
+        if (color.length !== 3) bad('Invalid GLB light.');
+        ensureFinite(color);
+        // Blender writes candela. Undo its 683 lumens per watt, then scale the
+        // watts to the strength that gives the same picture under Hesh's sun.
+        const power = (number(def.intensity, 1, 0, 1e9) * 4 * Math.PI) / 683 / 40;
+        if (power < 0.01) return;
+        const reach = number(def.range, Math.sqrt(power / 0.015), 1.5, 40);
+        if (def.type === 'spot') notes.add('Spot lights from Blender shine in all directions here.');
+        lights.push([...matrix.slice(9), reach, ...color, Math.min(999, power)]);
     }
     const queue = (doc.scenes?.[doc.scene ?? 0]?.nodes || []).map((id) => [id, up]).reverse();
     while (queue.length) {
@@ -425,6 +504,8 @@ async function glb(file) {
         const node = doc.nodes[id],
             matrix = product(parent, localMatrix(node));
         ensureFinite(matrix);
+        const light = node.extensions?.KHR_lights_punctual?.light;
+        if (light !== undefined) lamp(doc.extensions?.KHR_lights_punctual?.lights?.[light], matrix);
         if (node.mesh !== undefined) {
             const ext = node.extensions?.EXT_mesh_gpu_instancing?.attributes;
             const attrs = [];
@@ -454,7 +535,12 @@ async function glb(file) {
         }
         for (let i = (node.children?.length ?? 0) - 1; i >= 0; i--) queue.push([node.children[i], matrix]);
     }
-    return { parts, nodes };
+    const used = (await Promise.all(materials.values())).map((m) => m.mat);
+    if (images.reduced) notes.add('Large textures were reduced to ' + images.limit + ' pixels.');
+    // What arrived from Blender, so a missing map is easy to spot.
+    const maps = { materials: used.length, color: 0, normal: 0, surface: 0, glow: 0 };
+    for (const mat of used) for (const key of Object.keys(maps).slice(1)) if (mat[key]) maps[key]++;
+    return { parts, nodes, lights, notes: [...notes], maps };
 }
 export async function importModel(file) {
     const result = empty();
@@ -465,6 +551,11 @@ export async function importModel(file) {
     for (const { g } of result.parts) box.union(bounds(g));
     const center = box.center();
     for (const { g } of result.parts) translate(g, [-center.x, -center.y, -box.min.z]);
+    for (const l of result.lights) {
+        l[0] -= center.x;
+        l[1] -= center.y;
+        l[2] -= box.min.z;
+    }
     // Keep the shared, centred file mesh for asset previews. Each scene
     // node owns only a local position stream. Textures, indices and other
     // attributes remain shared between the preview and every placed copy.

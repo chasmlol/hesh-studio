@@ -3,6 +3,7 @@
 import { V, axis, transform, Bounds, clamp } from './math.js';
 import { worldMatrix } from './groups.js';
 import { bounds } from './geometry.js';
+import { riders, worldPoints } from './paths.js';
 
 const colors = ['#ff5757', '#75e673', '#5ba6ff'];
 export const localBounds = (model) =>
@@ -300,6 +301,110 @@ export class Overlay {
         }
         c.restore();
     }
+    // A path with an arrow on every stretch and a mark for what happens there.
+    path({ rider, loop }, points, { strong = false, chosen } = {}) {
+        const { color } = riders[rider],
+            at = points.map((p) => new V(p[0], p[1], p[2] + 0.06)),
+            c = this.ctx;
+        const stretches = at.length > 1 ? at.length - (loop && at.length > 2 ? 0 : 1) : 0;
+        for (let i = 0; i < stretches; i++) {
+            const a = at[i],
+                b = at[(i + 1) % at.length];
+            this.line(a, b, '#101a20', strong ? 6 : 4);
+            this.line(a, b, strong ? color : color + 'b0', strong ? 3 : 2);
+            const p = this.camera.project(a.clone().lerp(b, 0.48)),
+                q = this.camera.project(a.clone().lerp(b, 0.52));
+            if (!p || !q) continue;
+            const length = Math.hypot(q.x - p.x, q.y - p.y);
+            if (length < 0.4) continue;
+            const dx = (q.x - p.x) / length,
+                dy = (q.y - p.y) / length;
+            this.poly(
+                [
+                    { x: q.x + 7 * dx, y: q.y + 7 * dy },
+                    { x: q.x - 5 * dx - 6 * dy, y: q.y - 5 * dy + 6 * dx },
+                    { x: q.x - 5 * dx + 6 * dy, y: q.y - 5 * dy - 6 * dx },
+                ],
+                color
+            );
+        }
+        for (const [i, v] of at.entries()) {
+            const p = this.camera.project(v),
+                action = points[i][3];
+            if (!p) continue;
+            const size = action ? 9 : strong ? 6 : 4;
+            this.dot(p, size + 2, i === chosen ? '#fff' : '#101a20');
+            this.dot(p, size, action ? '#ff864c' : i === 0 ? '#78ffcf' : color);
+            if (!action) continue;
+            c.fillStyle = '#16100c';
+            c.font = '700 11px sans-serif';
+            c.textAlign = 'center';
+            c.textBaseline = 'middle';
+            c.fillText(['', 'T', 'G', 'G', 'W'][action], p.x, p.y + 0.5);
+        }
+    }
+    pathPoint(view, x, y) {
+        let best = 11,
+            found;
+        for (const { o } of view.entries) {
+            if (o.type !== 'path' || o.locked) continue;
+            for (const [i, [px, py, pz]] of worldPoints(o).entries()) {
+                const p = this.camera.project(new V(px, py, pz + 0.06));
+                const d = p ? Math.hypot(p.x - x, p.y - y) : Infinity;
+                if (d < best) {
+                    best = d;
+                    found = { o, i };
+                }
+            }
+        }
+        return found;
+    }
+    pathLine(view, x, y) {
+        for (const { o } of view.entries) {
+            if (o.type !== 'path') continue;
+            const at = worldPoints(o).map(([px, py, pz]) => this.camera.project(new V(px, py, pz + 0.06)));
+            for (let i = o.loop ? 0 : 1; i < at.length; i++) {
+                const a = at.at(i - 1);
+                if (a && at[i] && distance(x, y, a, at[i]) < 6) return { o };
+            }
+        }
+    }
+    // The picture on the mouse, before it is stuck down.
+    ghost({ matrix, point, size, image }) {
+        const right = new V().fromArray(matrix, 0).scale(size[0] / 2),
+            up = new V().fromArray(matrix, 3).scale(size[1] / 2),
+            lift = point.clone().addScaledVector(new V().fromArray(matrix, 6), 0.01);
+        const [a, b, c, d] = [
+            [-1, 1],
+            [1, 1],
+            [1, -1],
+            [-1, -1],
+        ].map(([x, y]) => this.camera.project(lift.clone().addScaledVector(right, x).addScaledVector(up, y)));
+        if (!a || !b || !c || !d) return;
+        const { ctx } = this;
+        if (image) {
+            const { width: w, height: h } = image;
+            const half = (o, u, v, corners) => {
+                ctx.save();
+                ctx.globalAlpha = 0.8;
+                ctx.beginPath();
+                for (const p of corners) ctx.lineTo(p.x, p.y);
+                ctx.clip();
+                ctx.transform((u.x - o.x) / w, (u.y - o.y) / w, (v.x - o.x) / h, (v.y - o.y) / h, o.x, o.y);
+                ctx.drawImage(image, 0, 0);
+                ctx.restore();
+            };
+            // Two halves, each with its own slant, come close to perspective.
+            half(a, b, { x: a.x + c.x - b.x, y: a.y + c.y - b.y }, [a, b, c]);
+            half({ x: a.x + 0, y: a.y + 0 }, { x: a.x + c.x - d.x, y: a.y + c.y - d.y }, d, [a, c, d]);
+        }
+        ctx.lineWidth = 1.5;
+        ctx.strokeStyle = '#ffad50';
+        ctx.beginPath();
+        for (const p of [a, b, c, d]) ctx.lineTo(p.x, p.y);
+        ctx.closePath();
+        ctx.stroke();
+    }
     draw(view) {
         const { ctx, camera } = this;
         ctx.clearRect(0, 0, camera.width, camera.height);
@@ -313,8 +418,15 @@ export class Overlay {
             )
                 this.marker(entry);
         }
+        for (const { o } of view.entries)
+            if (o.type === 'path') {
+                const strong = view.picked.some((e) => e.o === o);
+                this.path(o, worldPoints(o), { strong, chosen: strong ? view.point : undefined });
+            }
+        if (view.sketch) this.path(view.sketch, view.sketch.points, { strong: true });
+        if (view.ghost) this.ghost(view.ghost);
         for (const entry of view.picked) {
-            if (entry.o.type !== 'ground') this.box(entry, '#ff782c');
+            if (!['ground', 'path'].includes(entry.o.type)) this.box(entry, '#ff782c');
             if (entry.edges?.length && entry.effective.solid) {
                 const mat = worldMatrix(entry.o, entry.parent);
                 for (const line of entry.edges) {

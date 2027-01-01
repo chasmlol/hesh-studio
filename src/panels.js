@@ -4,6 +4,26 @@ import { imports, skyDefaults } from './project.js';
 import { lighting } from './compiler.js';
 import { ownerOf, lockedObject } from './groups.js';
 import { Color } from './math.js';
+import { actions, pathNotes, riders } from './paths.js';
+
+// What a GLB brought along. Shown after an import and with its source file.
+export function mapsText({ materials, color, normal, surface, glow }, lights) {
+    const count = (n, one, many = one + 's') => n + ' ' + (n === 1 ? one : many);
+    return (
+        '<dl class="maps">' +
+        [
+            ['Materials', materials],
+            ['Colour maps', color],
+            ['Normal maps', normal],
+            ['Roughness / metal / AO maps', surface],
+            ['Emission', glow],
+            ['Lights', count(lights.length, 'lamp')],
+        ]
+            .map(([k, v]) => `<dt>${k}</dt><dd${v ? '' : ' class="none"'}>${v || 'none'}</dd>`)
+            .join('') +
+        '</dl>'
+    );
+}
 
 const presets = [
     ['Dawn', 6.5, 'Sunrise'],
@@ -137,7 +157,7 @@ export function inspector(app) {
         ground = o.type === 'ground',
         parent = ownerOf(app.doc, o),
         locked = selected.some((i) => lockedObject(app.doc, i));
-    const d = app.kit.defs.get(o.type);
+    const d = app.browser.defs.get(o.type);
     const title = multi ? selected.length + ' objects' : parent ? 'GLB mesh' : d?.name || 'Imported model';
     const actions =
         button('frame', 'Focus', 'Frame selection') +
@@ -202,7 +222,7 @@ export function inspector(app) {
                 [
                     ['p', 'Position (m)', 0.1],
                     ['r', 'Rotation (°)', 5],
-                    ['s', 'Scale', 0.1],
+                    o.decal ? ['s', 'Width, height, depth (m)', 0.1] : ['s', 'Scale', 0.1],
                 ]
                     .map(
                         ([k, name, step]) =>
@@ -218,8 +238,8 @@ export function inspector(app) {
         $('resetTr').disabled = locked;
         $('resetTr').onclick = () =>
             app.edit(() => {
-                o.r = [0, 0, 0];
-                o.s = [1, 1, 1];
+                if (!o.decal) o.r = [0, 0, 0];
+                o.s = o.decal ? [...d.size, 0.3] : [1, 1, 1];
             });
         for (const input of root.querySelectorAll('[data-axis-key]'))
             input.onchange = () => {
@@ -229,7 +249,7 @@ export function inspector(app) {
                 app.edit(() => (o[k][input.dataset.index] = input.valueAsNumber));
             };
     }
-    if (!parent && o.type.startsWith('import_')) {
+    if (!parent && !o.decal && o.type.startsWith('import_')) {
         const file = app.doc.files.find((f) => f.id === o.type);
         more(
             heading('Import', 'Source model') +
@@ -239,6 +259,16 @@ export function inspector(app) {
                 icon('Import') +
                 ' Update all copies…</button><small>Choose a new GLB or OBJ. Copies keep their transforms and collision settings.</small>'
         );
+        const source = app.kit.loaded.get(o.type);
+        if (source?.maps)
+            more(
+                heading('Layers', 'Found in the file') +
+                    mapsText(source.maps, source.lights) +
+                    source.notes.map((n) => '<small>' + esc(n) + '</small>').join('') +
+                    (source.lights.length
+                        ? slider('lamps', 'Blender lights', o.lamps ?? 1, 0, 4, 0.05, '×')
+                        : '')
+            );
         if (o.children) {
             more(
                 '<button class="mutedButton" id="fileMeshes">' +
@@ -288,6 +318,29 @@ export function inspector(app) {
                     : '<button class="mutedButton" id="useStart">Make default start</button>')
         );
         if ($('useStart')) $('useStart').onclick = () => app.edit(() => (app.doc.start = o.key));
+    } else if (o.type === 'path') pathPanel(app, o, more);
+    else if (o.decal) {
+        more(
+            heading('Sticker', 'Decal') +
+                '<label>Tint<input type="color" id="tint" value="' +
+                o.tint +
+                '"></label>' +
+                slider('opacity', 'Opacity', o.opacity ?? 1, 0, 1, 0.01) +
+                slider('rough', 'Roughness', o.rough ?? 1, 0, 2, 0.05, '×') +
+                (app.kit.loaded.get(o.type)?.normal
+                    ? slider('bump', 'Bump strength', o.bump ?? 1, 0, 3, 0.05, '×') +
+                      check('flip', 'Flip bumps', !!o.flip)
+                    : '') +
+                check('mirror', 'Mirror', !!o.mirror) +
+                '<div class="actions"><button class="mutedButton" id="toTop">' +
+                icon('Layers') +
+                ' Bring to top</button></div><small>Drag the white handle to slide it over walls and floors. Depth sets how far it reaches around corners and over bumps.</small>'
+        );
+        $('toTop').onclick = () =>
+            app.edit(() => {
+                const { items } = app.doc;
+                items.push(...items.splice(items.indexOf(o), 1));
+            });
     } else if (o.type === 'light') {
         more(
             heading('Lightbulb', 'Point light') +
@@ -330,6 +383,12 @@ export function inspector(app) {
                               .map(([k, v]) => option(k, v, k === (o.alphaMode ?? 'source')))
                               .join('') +
                           '</select>'
+                        : '') +
+                    (o.type.startsWith('import_') && !o.material
+                        ? slider('rough', 'Roughness', o.rough ?? 1, 0, 2, 0.05, '×') +
+                          slider('bump', 'Bump strength', o.bump ?? 1, 0, 3, 0.05, '×') +
+                          slider('glow', 'Glow', o.glow ?? 1, 0, 8, 0.1, '×') +
+                          check('flip', 'Flip bumps (DirectX normal maps)', !!o.flip)
                         : '')
             );
         const entry = app.entries.find((e) => e.o === o);
@@ -391,6 +450,26 @@ export function inspector(app) {
                 } else o[k] = value;
             });
         };
+    for (const key of ['rough', 'bump', 'glow', 'lamps', 'opacity']) {
+        const input = $(key);
+        if (!input) continue;
+        input.oninput = () => {
+            input.style.setProperty('--filled', (100 * input.value) / input.max + '%');
+            $(key + 'Out').textContent = round(+input.value) + (key === 'opacity' ? '' : '×');
+        };
+        input.onchange = () =>
+            app.edit(() => {
+                if (+input.value === 1) delete o[key];
+                else o[key] = +input.value;
+            });
+    }
+    for (const key of ['flip', 'mirror'])
+        if ($(key))
+            $(key).onchange = (e) =>
+                app.edit(() => {
+                    if (e.target.checked) o[key] = true;
+                    else delete o[key];
+                });
     for (const [id, key, convert] of [
         ['tint', 'tint', String],
         ['material', 'material', String],
@@ -421,6 +500,90 @@ export function inspector(app) {
             'input,select,button:not(#frame,#lock,#fileParent,#fileMeshes)'
         ))
             el.disabled = true;
+}
+
+function pathPanel(app, o, more) {
+    const { speed, most } = riders[o.rider],
+        ped = o.rider === 'ped',
+        chosen = app.view.point;
+    more(
+        heading('Waypoints', riders[o.rider].name) +
+            '<select id="rider" aria-label="Who uses it">' +
+            option('skater', 'Skaters', !ped) +
+            option('ped', 'Pedestrians', ped) +
+            '</select>' +
+            check('pathLoop', 'Closed loop', !!o.loop) +
+            slider('pathCount', ped ? 'People' : 'Skaters', o.count, 1, most, 1) +
+            check('pathPace', 'Normal speed', !o.speed) +
+            (o.speed ? slider('pathSpeed', 'Speed', o.speed, speed[0], speed[1], 0.1, ' m/s') : '') +
+            (o.loop ? '' : '<small>On an open path they fade out at the end and start again.</small>') +
+            pathNotes(o, app.doc)
+                .map((n) => '<small class="caution">' + icon('TriangleAlert') + esc(n) + '</small>')
+                .join('')
+    );
+    more(
+        heading('Route', 'Points · ' + o.points.length) +
+            '<div class="pathPoints">' +
+            o.points
+                .map(
+                    ([, , , action], i) =>
+                        `<div class="${i === chosen ? 'active' : ''}"><button data-point="${i}">${i + 1}</button><select data-act="${i}" aria-label="Point ${i + 1}">${actions[
+                            o.rider
+                        ]
+                            .map(([id, name]) => option(id, name, id === action))
+                            .join(
+                                ''
+                            )}</select><button class="icon" data-add="${i}" title="Add a point after this one">${icon('Plus')}</button><button class="icon" data-cut="${i}" title="Remove this point" ${o.points.length < 3 ? 'disabled' : ''}>${icon('X')}</button></div>`
+                )
+                .join('') +
+            '</div><small>Drag the dots in the view. ' +
+            (ped ? '' : 'A grind needs a point at each end of the rail. ') +
+            '</small>'
+    );
+    const root = $('properties');
+    $('rider').onchange = (e) =>
+        app.edit(() => {
+            o.rider = e.target.value;
+            o.speed = 0;
+            o.count = Math.min(o.count, riders[o.rider].most);
+            for (const p of o.points) p[3] = 0;
+            if (Object.values(riders).some((r) => r.name === o.name)) o.name = riders[o.rider].name;
+        });
+    $('pathLoop').onchange = (e) => app.edit(() => (o.loop = e.target.checked));
+    $('pathPace').onchange = (e) => app.edit(() => (o.speed = e.target.checked ? 0 : speed[2]));
+    for (const [id, key] of [
+        ['pathCount', 'count'],
+        ['pathSpeed', 'speed'],
+    ])
+        if ($(id)) $(id).onchange = (e) => app.edit(() => (o[key] = +e.target.value));
+    for (const b of root.querySelectorAll('[data-point]'))
+        b.onclick = () => app.choosePoint(+b.dataset.point);
+    for (const s of root.querySelectorAll('[data-act]'))
+        s.onchange = () => app.edit(() => (o.points[s.dataset.act][3] = +s.value));
+    for (const b of root.querySelectorAll('[data-cut]'))
+        b.onclick = () => app.edit(() => o.points.splice(+b.dataset.cut, 1));
+    for (const b of root.querySelectorAll('[data-add]'))
+        b.onclick = () =>
+            app.edit(() => {
+                const i = +b.dataset.add,
+                    a = o.points[i],
+                    next = o.points[i + 1] ?? (o.loop ? o.points[0] : null);
+                // Halfway to the next point, or a few metres further on.
+                const last = o.points[i - 1] ?? [a[0] - 1, a[1], a[2]],
+                    length = Math.hypot(a[0] - last[0], a[1] - last[1]) || 1;
+                o.points.splice(
+                    i + 1,
+                    0,
+                    next
+                        ? [0, 1, 2].map((k) => (a[k] + next[k]) / 2).concat(0)
+                        : [
+                              a[0] + (3 * (a[0] - last[0])) / length,
+                              a[1] + (3 * (a[1] - last[1])) / length,
+                              a[2],
+                              0,
+                          ]
+                );
+            });
 }
 
 export class Browser {
@@ -545,7 +708,13 @@ export class Browser {
                     (o.hidden || parent?.hidden ? ' off' : '');
                 el.dataset.key = o.key;
                 const image =
-                    { start: 'Flag', light: 'Lightbulb', edge: 'Route', ground: 'Grid3x3' }[o.type] || 'Box';
+                    {
+                        start: 'Flag',
+                        light: 'Lightbulb',
+                        edge: 'Route',
+                        path: 'Waypoints',
+                        ground: 'Grid3x3',
+                    }[o.type] || (o.decal ? 'Sticker' : 'Box');
                 el.innerHTML =
                     (folder
                         ? '<button class="icon expand" aria-label="Toggle meshes" aria-expanded="' +

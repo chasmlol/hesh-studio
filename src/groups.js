@@ -42,6 +42,8 @@ export function setChildren(root, model, previous) {
 export function groupEntries(root, model, entries) {
     if (!root.children) setChildren(root, model);
     const group = { ...empty(), bounds: new Bounds() };
+    const bright = root.lamps ?? 1;
+    if (bright > 0) group.lights = model.lights.map((l) => [...l.slice(0, 7), l[7] * bright]);
     entries.push({ o: root, model: group });
     let hasVisible = false;
     for (const child of root.children) {
@@ -58,6 +60,10 @@ export function groupEntries(root, model, entries) {
             collisionOnly,
             surface: child.surface < 0 ? root.surface : child.surface,
             material: child.material || root.material,
+            rough: (root.rough ?? 1) * (child.rough ?? 1),
+            bump: (root.bump ?? 1) * (child.bump ?? 1),
+            flip: !!root.flip !== !!child.flip,
+            glow: (root.glow ?? 1) * (child.glow ?? 1),
         };
         entries.push({ o: child, parent: root, model: part, edges, effective });
         if (!hidden) {

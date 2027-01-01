@@ -1242,3 +1242,47 @@ body.wide aside {
         display: none;
     }
 }
+
+dl.maps {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    gap: 5px 12px;
+    margin: 6px 0;
+    font-size: 12px;
+}
+dl.maps dt {
+    opacity: 0.7;
+}
+dl.maps dd {
+    margin: 0;
+    text-align: right;
+}
+dl.maps .none {
+    opacity: 0.45;
+}
+#content .note,
+.section .caution {
+    color: #ffc27a;
+}
+.section .caution svg {
+    width: 13px;
+    height: 13px;
+    margin-right: 5px;
+    vertical-align: -2px;
+}
+.pathPoints {
+    display: grid;
+    gap: 4px;
+    max-height: 300px;
+    overflow: auto;
+}
+.pathPoints > div {
+    display: grid;
+    grid-template-columns: 30px 1fr 28px 28px;
+    gap: 4px;
+    align-items: center;
+}
+.pathPoints > .active [data-point] {
+    background: #ff782c;
+    color: #16100c;
+}
