@@ -4,6 +4,7 @@ import { imports, skyDefaults } from './project.js';
 import { lighting } from './compiler.js';
 import { ownerOf, lockedObject } from './groups.js';
 import { Color } from './math.js';
+import { turned, turnOf } from './decals.js';
 import { actions, pathNotes, riders } from './paths.js';
 
 // What a GLB brought along. Shown after an import and with its source file.
@@ -136,11 +137,17 @@ export function worldPanel(app) {
     if (floor) $('floor').onclick = () => app.select([floor.key]);
 }
 
+function showTurn(degrees) {
+    $('turn').value = degrees;
+    $('turn').style.setProperty('--filled', (degrees + 180) / 3.6 + '%');
+    $('turnOut').textContent = Math.round(degrees) + '°';
+}
 export function transformFields(app) {
     const o = app.selection()[0];
     if (!o) return;
     for (const input of $('properties').querySelectorAll('[data-axis-key]'))
         input.value = round(o[input.dataset.axisKey][input.dataset.index]);
+    if (o.decal && $('turn')) showTurn(turnOf(o.r));
 }
 export function inspector(app) {
     const selected = app.selection(),
@@ -218,10 +225,19 @@ export function inspector(app) {
     }
     if (!ground) {
         more(
-            heading('Move3d', 'Transform', button('resetTr', 'RotateCcw', 'Reset rotation and scale')) +
+            heading(
+                'Move3d',
+                'Transform',
+                button(
+                    'resetTr',
+                    'RotateCcw',
+                    o.decal ? 'Reset rotation and size' : 'Reset rotation and scale'
+                )
+            ) +
+                (o.decal ? slider('turn', 'Rotation', Math.round(turnOf(o.r)), -180, 180, 1, '°') : '') +
                 [
                     ['p', 'Position (m)', 0.1],
-                    ['r', 'Rotation (°)', 5],
+                    ...(o.decal ? [] : [['r', 'Rotation (°)', 5]]),
                     o.decal ? ['s', 'Width, height, depth (m)', 0.1] : ['s', 'Scale', 0.1],
                 ]
                     .map(
@@ -238,9 +254,20 @@ export function inspector(app) {
         $('resetTr').disabled = locked;
         $('resetTr').onclick = () =>
             app.edit(() => {
-                if (!o.decal) o.r = [0, 0, 0];
+                o.r = o.decal ? turned(o.r, 0) : [0, 0, 0];
                 o.s = o.decal ? [...d.size, 0.3] : [1, 1, 1];
             });
+        if (o.decal) {
+            $('turn').disabled = locked;
+            $('turn').oninput = () => {
+                app.begin();
+                o.r = turned(o.r, +$('turn').value);
+                showTurn(+$('turn').value);
+                app.view.patch = true;
+                app.view.redraw();
+            };
+            $('turn').onchange = () => app.finish();
+        }
         for (const input of root.querySelectorAll('[data-axis-key]'))
             input.onchange = () => {
                 const k = input.dataset.axisKey;
@@ -334,7 +361,7 @@ export function inspector(app) {
                 check('mirror', 'Mirror', !!o.mirror) +
                 '<div class="actions"><button class="mutedButton" id="toTop">' +
                 icon('Layers') +
-                ' Bring to top</button></div><small>Drag the white handle to slide it over walls and floors. Depth sets how far it reaches around corners and over bumps.</small>'
+                ' Bring to top</button></div><small>Drag the orange ring to turn it, or press , and . for steps of 15°. Drag the white handle to slide it over walls and floors. Depth sets how far it reaches around corners and over bumps.</small>'
         );
         $('toTop').onclick = () =>
             app.edit(() => {

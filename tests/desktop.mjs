@@ -77,6 +77,9 @@ try {
     const context = browser.contexts()[0];
     page = context.pages()[0] || (await context.waitForEvent('page'));
     page.setDefaultTimeout(120000);
+    // Other windows on this PC may take the focus, which drops held keys.
+    const focus = await context.newCDPSession(page);
+    await focus.send('Emulation.setFocusEmulationEnabled', { enabled: true });
     page.on('console', (msg) => {
         if (msg.type() === 'error') errors.push(msg.text());
         if (['error', 'warning'].includes(msg.type())) console.log(msg.type(), msg.text().slice(0, 230));

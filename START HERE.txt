@@ -26,7 +26,8 @@ Your preferences stay on this PC and are never baked into a map.
    Shift-click several meshes to turn off collision on scenery. Set Transparency
    to Alpha cutout for decals or Alpha blend for glass if the file says opaque.
 4. Add detail with Decals in the library. Pick one and click a wall, floor or
-   model. [ and ] change the size, comma and full stop turn it, Esc stops.
+   model. [ and ] change the size, Shift + scroll or comma and full stop rotate
+   it, Esc stops. Select a placed decal and drag its orange ring to rotate it.
    Drop your own PNGs on the viewport to use them the same way. Files named
    tag.png, tag_normal.png and tag_roughness.png become one decal.
 5. Press N and click points to draw a skater path. Click both ends of a rail

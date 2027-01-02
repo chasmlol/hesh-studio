@@ -1,7 +1,7 @@
 // Decals: pictures pressed onto whatever surface lies behind them. Each one is
 // a box. Width and height are the picture, its depth reaches into the surface.
 // The covered triangles are cut out of the map and drawn again with the picture.
-import { Bounds, V, determinant, inverse, normalMatrix, product, transform } from './math.js';
+import { Bounds, V, angles, determinant, inverse, normalMatrix, product, rad, transform } from './math.js';
 import { geometry } from './geometry.js';
 import { empty } from './kit.js';
 import { worldMatrix } from './groups.js';
@@ -273,6 +273,18 @@ export function facing(normal, forward, spin = 0) {
         angle = (spin * Math.PI) / 180;
     const x = right.clone().scale(Math.cos(angle)).addScaledVector(up, Math.sin(angle));
     return [...x.toArray(), ...z.cross(x).toArray(), ...z.toArray(), 0, 0, 0];
+}
+// How far a decal is turned clockwise from upright, and the same decal turned
+// to a given angle. It always stays flat on its surface.
+const upright = (r) => facing(new V().fromArray(transform({ r }), 6), new V(0, 1, 0));
+export function turnOf(r) {
+    const level = upright(r),
+        x = new V().fromArray(transform({ r }));
+    const turn = -Math.atan2(x.dot(new V().fromArray(level, 3)), x.dot(new V().fromArray(level))) / rad;
+    return Math.round(turn * 1000) / 1000 || 0;
+}
+export function turned(r, degrees) {
+    return angles(facing(new V().fromArray(transform({ r }), 6), new V(0, 1, 0), -degrees));
 }
 // The smallest turn which brings `o` from one surface onto another.
 export function tilt(matrix, normal) {

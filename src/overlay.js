@@ -245,7 +245,45 @@ export class Overlay {
                 this.handles.push({ i, plane, direction, pivot, center: a, a, b: a });
             }
         }
-        for (let i = 0; i < 3; i++) {
+        // A decal only turns flat on its surface. Keep that ring at hand in Move.
+        const decal = selected.length === 1 && selected[0].o.decal;
+        if (decal && mode !== 'scale') {
+            const m = worldMatrix(selected[0].o, selected[0].parent),
+                [u, v, direction] = [0, 3, 6].map((k) => new V().fromArray(m, k).normalize()),
+                radius = size * 1.25;
+            const at = (angle, r = radius) =>
+                cam.project(
+                    pivot
+                        .clone()
+                        .addScaledVector(u, r * Math.cos(angle))
+                        .addScaledVector(v, r * Math.sin(angle))
+                );
+            const color = hover === 7 ? '#ffe66a' : '#ffad50';
+            c.strokeStyle = color;
+            c.lineWidth = hover === 7 ? 4 : 3;
+            c.beginPath();
+            let last;
+            for (let j = 0; j <= 72; j++) {
+                const next = at((Math.PI * j) / 36);
+                if (last && next) {
+                    c.lineTo(next.x, next.y);
+                    this.handles.push({
+                        i: 7,
+                        ring: [u, v],
+                        direction,
+                        pivot,
+                        center: a,
+                        a: last,
+                        b: next,
+                    });
+                } else if (next) c.moveTo(next.x, next.y);
+                last = next;
+            }
+            c.stroke();
+            // The knob marks the top of the picture.
+            this.dot(at(Math.PI / 2), 6, color);
+        }
+        for (let i = 0; i < 3 && !(decal && mode === 'rotate'); i++) {
             const color = hover === i ? '#ffe66a' : colors[i],
                 direction = axis(i).apply(basis, 0).normalize();
             const handle = { i, pivot, direction, center: a };

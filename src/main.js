@@ -10,7 +10,7 @@ import { sceneObjects, ownerOf, lockedObject, setChildren } from './groups.js';
 import { budget, compile } from './compiler.js';
 import { exportProject, exportMap, openProject, saveProject, restore, listProjects } from './files.js';
 import { Viewport } from './viewport.js';
-import { importPicture, isImage, pairPictures } from './decals.js';
+import { importPicture, isImage, pairPictures, turned, turnOf } from './decals.js';
 import { nearGrind, pathFrom, riders } from './paths.js';
 import { V, angles, transform } from './math.js';
 import { worldMatrix } from './groups.js';
@@ -50,6 +50,7 @@ class Studio {
             keep: (id) => this.doc.files.some((f) => f.id === id) || id === this.doc.base,
             begin: () => this.begin(),
             moving: () => transformFields(this),
+            turn: (way) => this.turnDecals(way),
             finish: () => queueMicrotask(() => this.finish()),
             pick: (o, multi, p, normal, at) => this.pick(o?.type === 'ground' ? undefined : o, multi, p, at),
             hover: (x, y) => this.hover(x, y),
@@ -378,7 +379,7 @@ class Studio {
                 {
                     start: 'Click a surface to add a start',
                     edge: 'Click the first end of the grind',
-                    decal: 'Click to stick it down · [ ] size · , . turn',
+                    decal: 'Click to stick it down · Shift + scroll or , . to rotate · [ ] for size',
                     path:
                         riders[rider].name +
                         ': click along the ground' +
@@ -849,6 +850,19 @@ class Studio {
                 if (saved !== false) toast(desktop ? 'Map ZIP saved' : 'Map ZIP download started');
             });
     }
+    // Steps of 15 degrees clockwise or back, for the decal on the mouse or
+    // the selected ones.
+    turnDecals(way) {
+        if (this.place === 'decal') {
+            this.brush.spin -= 15 * way;
+            if (this.brush.at) this.hover(...this.brush.at);
+            return true;
+        }
+        const decals = this.selection().filter((o) => o.decal && !o.locked);
+        if (this.place || !decals.length) return false;
+        this.edit(() => decals.forEach((o) => (o.r = turned(o.r, turnOf(o.r) + 15 * way))));
+        return true;
+    }
     placingKey(k) {
         if (this.place === 'path') {
             const sketch = this.view.sketch;
@@ -863,7 +877,7 @@ class Studio {
         const { brush } = this;
         if (k === '[' || k === ']')
             brush.size = Math.min(20, Math.max(0.05, brush.size * (k === ']' ? 1.15 : 1 / 1.15)));
-        else if (k === ',' || k === '.') brush.spin += k === '.' ? -15 : 15;
+        else if (k === ',' || k === '.') return this.turnDecals(k === '.' ? 1 : -1);
         else return false;
         if (brush.at) this.hover(...brush.at);
         return true;
@@ -981,6 +995,7 @@ class Studio {
                 $('snap').click();
                 return;
             }
+            if ((k === ',' || k === '.') && this.turnDecals(k === '.' ? 1 : -1)) return e.preventDefault();
             const modes = { q: 'select', w: 'translate', e: 'rotate', r: 'scale' };
             if (modes[k]) this.mode(modes[k]);
             const pan = {

@@ -2,7 +2,7 @@ import { V, axis, rad, clamp, transform, inverse, angles, normalMatrix, product 
 import { worldMatrix } from './groups.js';
 import { defaults, terrain } from './kit.js';
 import { compile, lighting, patchDecal, patchObject, lampPositions } from './compiler.js';
-import { facing, tilt } from './decals.js';
+import { facing, tilt, turned, turnOf } from './decals.js';
 import { localPoint } from './paths.js';
 import { modelOf, loadSource } from './project.js';
 import { Relight } from './relight.js';
@@ -284,8 +284,32 @@ export class Viewport {
         this.events.moving();
         this.redraw(false);
     }
+    // Turn a decal on its surface with the ring around it.
+    turnDecal(x, y) {
+        const { handle: h, originals, x: startX, y: startY } = this.drag,
+            [{ o }] = this.selected,
+            cam = this.camera,
+            toPivot = h.pivot.clone().sub(cam.eye);
+        const angle = (x, y) => {
+            const ray = cam.ray(x, y);
+            const p = ray.scale(toPivot.dot(h.direction) / ray.dot(h.direction)).sub(toPivot);
+            return Math.atan2(p.dot(h.ring[1]), p.dot(h.ring[0]));
+        };
+        const u = h.b.x - h.a.x,
+            v = h.b.y - h.a.y;
+        const edgeOn = Math.abs(toPivot.clone().normalize().dot(h.direction)) < 0.12;
+        const delta = edgeOn
+            ? ((x - startX) * u + (y - startY) * v) / Math.hypot(u, v) / 66
+            : angle(x, y) - angle(startX, startY);
+        const { r } = originals[0];
+        o.r = turned(r, snap(turnOf(r) - delta / rad, this.snap ? 15 : 0));
+        this.patch = true;
+        this.events.moving();
+        this.redraw();
+    }
     moveDrag(x, y) {
         if (this.drag.point) return this.movePoint(x, y);
+        if (this.drag.handle.ring) return this.turnDecal(x, y);
         if (
             this.selected.length === 1 &&
             this.selected[0].o.decal &&
@@ -553,6 +577,8 @@ export class Viewport {
             (e) => {
                 e.preventDefault();
                 if (this.drag) return;
+                // Some browsers turn Shift + wheel into sideways scrolling.
+                if (!this.flight && e.shiftKey && this.events.turn(Math.sign(e.deltaY || e.deltaX))) return;
                 const delta = e.deltaY * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? c.clientHeight : 1);
                 if (this.flight) {
                     this.flySpeed = clamp(

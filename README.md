@@ -35,7 +35,7 @@ Foundry Underpass, Parkade B3, Westside Plaza, Midnight Special, The Lido and Su
 
 ### Decals
 
-Open **Decals** in the library for graffiti, posters, stickers, signs, road paint, dirt, leaks, damage and puddles. Click a tile, then click any surface. The decal wraps over whatever is behind it, including corners and imported models. Keep clicking to place more. **[** and **]** change the size, **,** and **.** turn it, and **Esc** stops. A placed decal can be dragged from a wall to the floor. Inspector has opacity, tint, roughness, bump strength and mirroring. Decals never affect skating.
+Open **Decals** in the library for graffiti, posters, stickers, signs, road paint, dirt, leaks, damage and puddles. Click a tile, then click any surface. The decal wraps over whatever is behind it, including corners and imported models. Keep clicking to place more. **[** and **]** change the size, **Shift + scroll** or **,** and **.** rotate it, and **Esc** stops. Select a placed decal and drag the orange ring to rotate it, or the white handle to slide it from a wall to the floor. Inspector has rotation, opacity, tint, roughness, bump strength and mirroring. Decals never affect skating.
 
 Drop your own PNG, JPG or WebP files on the viewport to use them as decals. Transparent PNGs work best. Files that share a name are joined into one decal, for example **tag.png**, **tag_normal.png** and **tag_roughness.png**.
 
